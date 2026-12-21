@@ -4,7 +4,8 @@ The repro of the review, extended to its real setting: a second local account fi
 port of my daemon the way an attacker does (/proc/net/tcp is world-readable and lists every
 listening socket with its owner's uid), connects, and sends the HELLO every v1 client sends. It
 must be refused with the token refusal, the line must not move (no byte reaches the device, the
-line rate is not changed by its `config`), and my own next command must still work.
+line rate is not changed by its `config`), and my own next command must still work. The attacker
+is tests/_cross_user_attacker.py, a module the child imports with nothing but the package.
 
 The boundary test needs root, to run a child as a second uid (`nobody`). CI runs this file
 under sudo and fails on a skip (.github/workflows/ci.yml, job vcan). Without root it skips with
@@ -14,9 +15,11 @@ and the refusal but not the boundary. Linux only: /proc/net/tcp, a pty, termios.
 
 import json
 import os
-import socket
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 
 import pytest
@@ -25,19 +28,11 @@ from espilon_probe.backends.serial import SerialBackend
 from espilon_probe.bridges.server import BridgeServer
 from espilon_probe.core import wire
 
+from _cross_user_attacker import PAYLOAD, attack
 from _host import HAS_PTY
 
-SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
-
-# The frozen HELLO vectors (docs/reference/wire-protocol.md section 11), sent as raw bytes: what
-# any v1 client, or an attacker copying one, puts on the wire.
-HELLO_V1 = b'\x00\x00\x002{"t":"hello","version":1,"config":{"baud":115200}}'
-HELLO_1_0 = (b'\x00\x00\x00Q{"t":"hello","version":1,"config":{"baud":115200},'
-             b'"client":"espilon-probe/1.0.0"}')
-GUESSED = wire.encode(wire.hello(config={"baud": 115200}, token="0" * 32))
-
-# What the attacker writes to the device when it is ever served.
-PAYLOAD = b"PWNED\r\n"
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(os.path.dirname(HERE), "src")
 
 linux_pty = pytest.mark.skipif(
     not (HAS_PTY and os.path.exists("/proc/net/tcp")),
@@ -57,67 +52,77 @@ needs_root = pytest.mark.skipif(
     reason="needs root to run a child as a second uid (nobody); CI runs this file under sudo")
 
 
-def _listening_ports_of(uid: int) -> set[int]:
-    """Every IPv4 TCP port in LISTEN state on 127.0.0.1 or 0.0.0.0 owned by `uid`, read from
-    /proc/net/tcp the way any local account can."""
-    ports = set()
-    with open("/proc/net/tcp", encoding="ascii") as fh:
-        next(fh)
-        for line in fh:
-            cols = line.split()
-            local, state, owner = cols[1], cols[3], int(cols[7])
-            ip_hex, port_hex = local.split(":")
-            if state == "0A" and owner == uid and ip_hex in ("0100007F", "00000000"):
-                ports.add(int(port_hex, 16))
-    return ports
+def _others_can_enter(path: str) -> bool:
+    """Whether a user with no other claim (the "other" class) can traverse every directory down to
+    `path`, `path` included."""
+    p = os.path.realpath(path)
+    while True:
+        if not os.stat(p).st_mode & stat.S_IXOTH:
+            return False
+        parent = os.path.dirname(p)
+        if parent == p:
+            return True
+        p = parent
 
 
-def _attack(victim_uid: int, port: int, announce: str) -> dict:
-    """The other user. Returns what it could do, as plain data."""
-    out = {"uid": os.getuid()}
+@pytest.fixture
+def readable_dir():
+    """A fresh directory of the system temp dir that every user can enter and read, and only this
+    (root) user can write. tmp_path will not do: pytest keeps it under a 0700 directory."""
+    top = tempfile.mkdtemp(prefix="probe-cross-user-")
     try:
-        with open(announce, encoding="utf-8") as fh:
-            out["announce"] = "read: " + fh.read()
-    except OSError as e:
-        out["announce"] = type(e).__name__
-    found = _listening_ports_of(victim_uid)
-    out["port_found"] = port in found       # the test cannot pass by failing to find the port
-    out["replies"] = []
-    for raw in (HELLO_V1, HELLO_1_0, GUESSED):
-        s = socket.create_connection(("127.0.0.1", port), timeout=5)
-        r = s.makefile("rb")
-        try:
-            s.sendall(raw)
-            m = wire.decode(r)
-            if m is not None and m.get("t") == wire.WELCOME:
-                # Served: drive the line, as the review's repro did.
-                s.sendall(wire.encode(wire.stream_attach("write")))
-                wire.decode(r)
-                s.sendall(PAYLOAD)
-                out["replies"].append(["welcome"])
-                continue
-            closed = wire.decode(r) is None
-            out["replies"].append([m, closed])
-        except (OSError, wire.ProtocolError) as e:
-            out["replies"].append(["fault", str(e)])
-        finally:
-            r.close()
-            s.close()
-    return out
+        os.chmod(top, 0o755)
+        assert _others_can_enter(top), (
+            f"{top}: another user cannot reach the system temp dir (TMPDIR?), so the child run as "
+            "nobody could import nothing from it")
+        yield top
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
 
 
-def _as_other_user(fn, *args) -> dict:
-    """Run `fn(*args)` (a function of this module) in a new process running as `nobody`; return
-    its result. A new interpreter, not a fork: this test process runs bridge threads."""
+@pytest.fixture
+def runtime_others_can_enter(readable_dir, probe_runtime, monkeypatch):
+    """The launcher's rendezvous under a base every user can traverse, as a shared /tmp is: what
+    keeps another user out of the announce file is then the launcher's own doing (its 0700
+    espilon-probe directory, the 0600 file), not the 0700 pytest directory tmp_path sits in.
+    Listed after `readable_dir`, so the probe_runtime teardown retires the daemon (through the
+    symlink below) before the directory is removed."""
+    base = os.path.join(readable_dir, "runtime")
+    os.mkdir(base)
+    os.chmod(base, 0o755)
+    monkeypatch.setenv("ESPILON_PROBE_RUNTIME", base)
+    probe_runtime.mkdir()
+    os.symlink(os.path.join(base, "espilon-probe"), probe_runtime / "espilon-probe")
+    return base
+
+
+def _as_other_user(readable_dir: str, fn, *args) -> dict:
+    """Run `fn(*args)` (a function of tests/_cross_user_attacker.py) in a new process running as
+    `nobody`; return its result. A new interpreter, not a fork: this test process runs bridge
+    threads. The child imports a copy of the package and of the attacker module made in
+    `readable_dir`, never the checkout: nobody may not be able to enter the directory the checkout
+    is in (on the hosted runners it sits under a 0750 home). A child that fails fails the test,
+    with its error: it never reads as a refusal."""
+    code_dir = os.path.join(readable_dir, "code")
+    if not os.path.isdir(code_dir):
+        shutil.copytree(os.path.join(SRC, "espilon_probe"), os.path.join(code_dir, "espilon_probe"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(os.path.join(HERE, "_cross_user_attacker.py"), code_dir)
+        for folder, _, names in os.walk(code_dir):
+            os.chmod(folder, 0o755)
+            for name in names:
+                os.chmod(os.path.join(folder, name), 0o644)
     nobody = _nobody()
-    here = os.path.dirname(os.path.abspath(__file__))
-    code = ("import json, sys; sys.path[:0] = sys.argv[1:3]; import test_bridge_cross_user as t; "
-            "print(json.dumps(getattr(t, sys.argv[3])(*json.loads(sys.argv[4]))))")
-    r = subprocess.run([sys.executable, "-c", code, SRC, here, fn.__name__, json.dumps(args)],
-                       user=nobody.pw_uid, group=nobody.pw_gid, extra_groups=[],
-                       capture_output=True, text=True, timeout=60, cwd="/")
+    code = ("import json, sys; sys.path[:0] = [sys.argv[1]]; import _cross_user_attacker as a; "
+            "print(json.dumps(getattr(a, sys.argv[2])(*json.loads(sys.argv[3]))))")
+    try:
+        r = subprocess.run([sys.executable, "-c", code, code_dir, fn.__name__, json.dumps(args)],
+                           user=nobody.pw_uid, group=nobody.pw_gid, extra_groups=[],
+                           capture_output=True, text=True, timeout=60, cwd="/")
+    except OSError as e:                # nobody cannot even run this interpreter
+        pytest.fail(f"the child could not start as nobody ({sys.executable}): {e}")
     if r.returncode != 0:
-        return {"child_error": r.stderr[-400:]}
+        pytest.fail(f"the child run as nobody failed (exit {r.returncode}):\n{r.stderr[-2000:]}")
     return json.loads(r.stdout)
 
 
@@ -149,7 +154,6 @@ def _daemon(probe_runtime, path: str):
 
 
 def _refused(result: dict) -> None:
-    assert "child_error" not in result, result
     assert result["port_found"], result
     assert result["replies"] == [[wire.error(wire.TOKEN_REFUSAL), True]] * 3, result
 
@@ -166,17 +170,24 @@ def _my_read_still_works(path: str, master: int) -> None:
 
 @linux_pty
 @needs_root
-def test_another_user_reaching_the_port_gets_nothing(probe_runtime):
+def test_another_user_reaching_the_port_gets_nothing(readable_dir, runtime_others_can_enter,
+                                                     probe_runtime):
     import termios
     master, slave = os.openpty()
     path = os.ttyname(slave)
     os.close(slave)
     try:
         announce, info = _daemon(probe_runtime, path)
+        announce = os.path.realpath(announce)       # the path any user would try, not tmp_path's
+        assert os.path.dirname(os.path.dirname(announce)) == os.path.realpath(
+            runtime_others_can_enter), announce
+        assert _others_can_enter(runtime_others_can_enter)
         _pending(master)
         assert _line_rate(master) == (termios.B9600, termios.B9600)
-        result = _as_other_user(_attack, os.getuid(), info["port"], announce)
+        result = _as_other_user(readable_dir, attack, os.getuid(), info["port"], announce)
         assert result["uid"] == _nobody().pw_uid, result
+        # Refused by what the launcher made (the negative proof below reads a file there that is
+        # left readable): the base above it lets every user through.
         assert result["announce"] == "PermissionError", result
         _refused(result)
         assert _pending(master) == b""                                   # no byte reached the line
@@ -202,16 +213,28 @@ class _Spy:
 
 @linux_pty
 @needs_root
-def test_negative_proof_the_same_attacker_is_served_by_an_open_bridge(tmp_path):
+def test_negative_proof_the_same_attacker_is_served_by_an_open_bridge(readable_dir):
     """Against a bridge that requires no token, the very same child is welcomed: the test above
-    detects an open bridge, it does not pass for want of a connection."""
+    detects an open bridge, it does not pass for want of a connection. And a file left readable
+    where the launcher puts its rendezvous is read: the test above detects an announce file
+    another user can read, it does not pass for want of a path that user can reach."""
+    base = os.path.join(readable_dir, "runtime", "espilon-probe")
+    os.makedirs(base)
+    for folder in (os.path.dirname(base), base):
+        os.chmod(folder, 0o755)
+    left_open = os.path.join(base, "left-open.json")
+    with open(left_open, "w", encoding="utf-8") as fh:
+        fh.write('{"port": 1}')
+    os.chmod(left_open, 0o644)
     srv = BridgeServer(_Spy(), "127.0.0.1", 0)
     port = srv.bind()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        result = _as_other_user(_attack, os.getuid(), port, str(tmp_path / "none.json"))
+        result = _as_other_user(readable_dir, attack, os.getuid(), port, left_open)
     finally:
         srv.close()
+    assert result["uid"] == _nobody().pw_uid, result
+    assert result["announce"] == 'read: {"port": 1}', result
     assert result["port_found"], result
     assert result["replies"][0] == ["welcome"], result
 
@@ -228,7 +251,7 @@ def test_same_user_attacker_code_without_the_announce_file_is_refused(probe_runt
     try:
         announce, info = _daemon(probe_runtime, path)
         _pending(master)
-        result = _attack(os.getuid(), info["port"], "/nonexistent/announce.json")
+        result = attack(os.getuid(), info["port"], "/nonexistent/announce.json")
         _refused(result)
         assert _pending(master) == b""
         assert _line_rate(master) == (termios.B9600, termios.B9600)
@@ -264,7 +287,7 @@ def test_negative_proof_same_user_attacker_drives_an_open_bridge(probe_runtime, 
     try:
         _, info = _daemon(probe_runtime, path)
         _pending(master)
-        result = _attack(os.getuid(), info["port"], "/nonexistent/announce.json")
+        result = attack(os.getuid(), info["port"], "/nonexistent/announce.json")
         assert result["port_found"] and result["replies"][0] == ["welcome"], result
         assert PAYLOAD in _pending(master)
         assert _line_rate(master) == (termios.B115200, termios.B115200)   # its config applied
