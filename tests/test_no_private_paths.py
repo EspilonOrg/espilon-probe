@@ -80,6 +80,16 @@ def _hits(paths, pattern=_PRIVATE) -> list[str]:
     return hits
 
 
+def _hit_file(hit: str) -> str:
+    """The base name of the file a hit names. A hit is "<path>:<line>: <match>", and the path can
+    hold a colon itself (C:\\... on Windows, where a file off the tree's drive is named whole):
+    the path ends at the first ":<line>: ", and ntpath takes the base name of a path in either
+    separator."""
+    m = re.match(r"(.*?):(\d+): ", hit)
+    assert m, hit
+    return ntpath.basename(m.group(1))
+
+
 def test_no_tracked_file_names_a_home_or_a_scratch_path():
     files = _files()
     assert len(files) > 100, files[:5]          # the walk found the tree, not an empty folder
@@ -101,7 +111,7 @@ def test_the_pattern_catches_what_it_is_for(tmp_path):
     (tmp_path / "ok.txt").write_text('HOME="' + _HOME + 'somebody"\nfrom a scratch directory\n',
                                      encoding="utf-8")
     hits = _hits(sorted(str(p) for p in tmp_path.iterdir()))
-    files_hit = {os.path.basename(h.split(":")[0]) for h in hits}
+    files_hit = {_hit_file(h) for h in hits}
     assert files_hit == {f"f{i}.txt" for i in range(len(bad))}, hits
 
 
@@ -118,7 +128,7 @@ def test_the_tooling_pattern_catches_what_it_is_for(tmp_path):
     (tmp_path / "ok.txt").write_text("# local editor config\n.idea/\nclaw, cloud, clade\n",
                                      encoding="utf-8")
     hits = _hits(sorted(str(p) for p in tmp_path.iterdir()), _TOOLING)
-    assert {os.path.basename(h.split(":")[0]) for h in hits} == {"f0.txt", "f1.txt", "f2.txt"}
+    assert {_hit_file(h) for h in hits} == {"f0.txt", "f1.txt", "f2.txt"}
 
 
 def test_a_file_on_another_drive_than_the_tree_is_named_whole(tmp_path, monkeypatch):
@@ -135,3 +145,16 @@ def test_a_file_on_another_drive_than_the_tree_is_named_whole(tmp_path, monkeypa
     (tmp_path / "f0.txt").write_text("built by " + "eun" + "ous\n", encoding="utf-8")
     hits = _hits([str(tmp_path / "f0.txt")])
     assert hits == [f"{tmp_path / 'f0.txt'}:1: " + "eun" + "ous"], hits
+
+
+def test_the_negative_proofs_read_a_hit_named_with_a_drive(tmp_path, monkeypatch):
+    """What the Windows runners print for a file in tmp_path, a whole path with its drive letter
+    ("C:\\Users\\runneradmin\\...\\f0.txt:1: ..."), read by the two negative proofs above. Their
+    first reading, the text before the first colon, gave "C" for every file."""
+    temp = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-0\\"
+    monkeypatch.setattr(sys.modules[__name__], "_shown", lambda path: temp + ntpath.basename(path))
+    assert _hit_file(temp + "f3.txt:1: " + "scratch" + "pad") == "f3.txt"
+    for name, proof in (("private", test_the_pattern_catches_what_it_is_for),
+                        ("tooling", test_the_tooling_pattern_catches_what_it_is_for)):
+        (tmp_path / name).mkdir()
+        proof(tmp_path / name)
