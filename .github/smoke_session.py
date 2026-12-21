@@ -156,8 +156,13 @@ def refusals(py, probe, env, work) -> list[str]:
     if os.name == "nt":
         r = run([probe, "--backend", "serial", "--target", "com250", "info"], env, work, ok=(1,))
         lines = r.stderr.strip().splitlines()
-        check(len(lines) == 1 and "loopback serial bridge for 'COM250' exited before announcing"
-              in lines[0] and "no such port" in lines[0],
+        # The bridge's own reason first, then which process said it (rc6, tests/
+        # test_rc6_review_nits.py): the line names the port once, says why, and that the daemon
+        # the launcher started exited.
+        check(len(lines) == 1
+              and lines[0].startswith("probe: cannot connect: cannot open serial endpoint "
+                                      "'COM250': no such port")
+              and lines[0].endswith("(the serial bridge exited, code 1)"),
               f"--backend serial --target com250 printed {r.stderr.strip()!r}")
         done.append("--backend serial --target com250: launcher, daemon, COM medium, one line")
     return done or ["no backend refused on this host"]
