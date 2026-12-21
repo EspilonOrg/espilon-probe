@@ -14,9 +14,11 @@ The patterns are put together from pieces, so this file does not match itself.
 
 from __future__ import annotations
 
+import ntpath
 import os
 import re
 import subprocess
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -54,6 +56,16 @@ def _files() -> list[str]:
     return found
 
 
+def _shown(path: str) -> str:
+    """`path` as a hit names it: relative to the tree, or whole where no relative path leads to it
+    (on Windows, a file on another drive than the checkout: a tmp_path on C: and a checkout on D:,
+    as on the hosted runners, where relpath raises ValueError)."""
+    try:
+        return os.path.relpath(path, ROOT)
+    except ValueError:
+        return path
+
+
 def _hits(paths, pattern=_PRIVATE) -> list[str]:
     hits = []
     for path in paths:
@@ -64,7 +76,7 @@ def _hits(paths, pattern=_PRIVATE) -> list[str]:
             continue                            # deleted in the worktree, not yet committed
         for m in pattern.finditer(data):
             line = data.count(b"\n", 0, m.start()) + 1
-            hits.append(f"{os.path.relpath(path, ROOT)}:{line}: {m.group().decode('latin-1')}")
+            hits.append(f"{_shown(path)}:{line}: {m.group().decode('latin-1')}")
     return hits
 
 
@@ -107,3 +119,19 @@ def test_the_tooling_pattern_catches_what_it_is_for(tmp_path):
                                      encoding="utf-8")
     hits = _hits(sorted(str(p) for p in tmp_path.iterdir()), _TOOLING)
     assert {os.path.basename(h.split(":")[0]) for h in hits} == {"f0.txt", "f1.txt", "f2.txt"}
+
+
+def test_a_file_on_another_drive_than_the_tree_is_named_whole(tmp_path, monkeypatch):
+    """The Windows runners check the tree out on D: and keep tmp_path on C:, where relpath has no
+    answer (ValueError). The same split, made here with ntpath and a tree on another drive than
+    tmp_path, must still name every hit (the two negative proofs above read their files there)."""
+    drive = "E:" if ntpath.splitdrive(str(tmp_path))[0].upper() == "D:" else "D:"
+    root = drive + "\\a\\espilon-probe\\espilon-probe"
+    monkeypatch.setattr(os.path, "relpath", ntpath.relpath)
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", root)
+    elsewhere = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\f0.txt"
+    assert _shown(elsewhere) == elsewhere
+    assert _shown(root + "\\README.md") == "README.md"
+    (tmp_path / "f0.txt").write_text("built by " + "eun" + "ous\n", encoding="utf-8")
+    hits = _hits([str(tmp_path / "f0.txt")])
+    assert hits == [f"{tmp_path / 'f0.txt'}:1: " + "eun" + "ous"], hits
