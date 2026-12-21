@@ -163,10 +163,25 @@ def _drive(*, script, echo=True, banner=b"", local_echo=False, eol="cr", replay_
         except OSError:
             pass
 
+    def terminal():
+        # What the terminal emulator on the master side does: read what the tty writes to it. The
+        # keys typed before the attach are echoed by the line discipline while it is still cooked,
+        # and that echo waits in the tty's output queue for the master to read it. The console's
+        # restore is a TCSADRAIN, which waits for that queue to drain: on macOS it does wait for a
+        # pty's master to read (the 1.0.0 CI run hung there for 40 minutes), on Linux it does not.
+        while not done.is_set():
+            try:
+                if select.select([master], [], [], 0.05)[0]:
+                    os.read(master, 4096)
+            except OSError:
+                return
+
     t = threading.Thread(target=driver, daemon=True)
     t.start()
     wd = threading.Thread(target=watchdog, daemon=True)
     wd.start()
+    tt = threading.Thread(target=terminal, daemon=True)
+    tt.start()
     code = None
     try:
         code = console.run_console(channel, stdin_fd=slave, stdout_fd=w_out,
@@ -186,11 +201,14 @@ def _drive(*, script, echo=True, banner=b"", local_echo=False, eol="cr", replay_
                 break
             out += chunk
         os.close(r_out)
-        # JOIN both writer threads BEFORE closing master/slave. Both are bounded (the driver's
-        # longest sleep is 0.2s, the watchdog returns the instant `done` is set), so a closed master
-        # fd is never handed back to a live writer that could scribble into a recycled fd.
+        # JOIN both writer threads, and the terminal reader, BEFORE closing master/slave. All are
+        # bounded (the driver's longest sleep is 0.2s, the watchdog returns the instant `done` is
+        # set, the reader within its 0.05s select), so a closed master fd is never handed back to a
+        # live writer that could scribble into a recycled fd, nor to a reader that could take bytes
+        # from one.
         t.join(timeout=2.0)
         wd.join(timeout=2.0)
+        tt.join(timeout=2.0)
         backend.close()
         srv.shutdown()
         srv.server_close()
