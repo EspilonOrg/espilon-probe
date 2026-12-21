@@ -118,29 +118,64 @@ def test_raising_caps_is_an_error(serve):
 
 # --- a peer that never reads cannot hold the daemon -------------------------------------------------
 
-def test_a_peer_that_never_reads_is_dropped_and_the_next_client_served(serve):
+def test_a_peer_that_never_reads_is_dropped_and_the_next_client_served(serve, monkeypatch):
     """The daemon's write to a peer that never reads gives up after `_write_timeout`, and the
     connection is really closed then: a buffered writer left to the garbage collector would flush
     (and block) a second time before the next client could be served."""
     # The bound tells one write timeout (the fix) from two (the old re-flush by the garbage
     # collector): about write_timeout against 2 * write_timeout, with room for a loaded host.
+    # It is measured from the server's side, from the moment its write to the silent peer began:
+    # the moment the peer's own sends stall comes earlier on a host where the server falls behind
+    # (it still has requests to answer before it blocks), and the 1.0.0 CI run lost that race.
     write_timeout = 4.0
+    gave_up = []                                    # (when the write began, what it raised)
+    real_send = BridgeServer._send
+
+    def send(self, w, msg):
+        began = time.monotonic()
+        try:
+            return real_send(self, w, msg)
+        except OSError as e:
+            gave_up.append((began, e))
+            raise
+
+    monkeypatch.setattr(BridgeServer, "_send", send)
     port, th = serve(_DemoLockMedium(), _write_timeout=write_timeout)
     a = socket.create_connection(("127.0.0.1", port))
     a.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
     a.sendall(wire.encode(wire.hello()))
     junk = wire.encode({"t": "x" * 2000})           # each answered by an ERROR it never reads
-    a.settimeout(0.5)
+    stop = threading.Event()
+
+    def flood():
+        # Whole frames only (a blocking sendall), for as long as the server reads them: it stops
+        # when the server drops the connection (a reset, or a broken pipe).
+        try:
+            while not stop.is_set():
+                a.sendall(junk)
+        except OSError:
+            pass
+
+    sender = threading.Thread(target=flood, daemon=True)
+    sender.start()
     try:
-        for _ in range(200000):
-            a.sendall(junk)
-    except OSError:                                 # blocked (timeout) or already dropped (reset)
-        pass
-    t0 = time.monotonic()
-    _still_serving(port)
-    took = time.monotonic() - t0
-    assert took < write_timeout + 2.5, f"the next client waited {took:.1f}s"
-    a.close()
+        # The next client waits as long as it takes: what is bounded is the time from the write
+        # that blocked to its welcome, not the time the server needs to come to that write.
+        reply = _talk(port, timeout=8 * write_timeout)[0]
+        served = time.monotonic()
+        assert reply and reply["t"] == wire.WELCOME, reply
+        assert len(gave_up) == 1 and isinstance(gave_up[0][1], socket.timeout), gave_up
+        took = served - gave_up[0][0]
+        assert took < write_timeout + 2.5, (
+            f"the next client was served {took:.1f}s after the write to the silent peer began")
+    finally:
+        stop.set()
+        try:
+            a.shutdown(socket.SHUT_RDWR)            # wakes the sender if it is still blocked
+        except OSError:
+            pass
+        sender.join(10)
+        a.close()
 
 
 def test_a_hostile_type_is_not_echoed_whole(serve):
