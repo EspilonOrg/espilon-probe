@@ -16,8 +16,15 @@ code win.
 - [`03-conformance.md`](03-conformance.md) - the harness: tape format, runner, normalizer, the
   "same tape, two bridges" diff, and the honest per-protocol limits.
 
-Detailed, buildable pilot specs (each extends the matching per-protocol doc in
-[`../protocols/`](../protocols/)):
+Per-protocol specifications, the codec, the wire mapping and what a virtual target must simulate
+(the user pages are in [`../protocols/`](../protocols/)):
+
+- [`protocol-conventions.md`](protocol-conventions.md) - the cross-cutting rules (verb gate,
+  shape taxonomy, sniff bound, DLT registry), with the section numbers the code cites.
+- [`protocols/`](protocols/) - one spec per protocol: ble, can, uart, zigbee, jtag, spi, esp,
+  subghz.
+
+Detailed, buildable pilot specs (each extends the matching spec in [`protocols/`](protocols/)):
 
 - [`uart-console.md`](uart-console.md) - the RAW-STREAM interactive console + one-shot send.
 - [`can-framed.md`](can-framed.md) - the FRAMED (packet) relay pilot.

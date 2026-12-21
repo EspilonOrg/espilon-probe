@@ -1,0 +1,223 @@
+# The documentation site, served at probe.espilon.net (a static container: docs/Dockerfile).
+#
+#   python -m pip install --require-hashes -r docs/requirements.txt
+#   mkdocs build --strict          # what the CI `docs` job runs
+#   mkdocs serve                   # local preview on 127.0.0.1:8000
+#
+# docs/*.fr.md: the French pages (mkdocs-static-i18n, suffix structure).
+# docs/reference/cli/ is GENERATED from the argparse trees by scripts/gen_cli_ref.py; never edit it
+# by hand (tests/test_cli_reference_fresh.py fails when it differs from the code). docs/design/
+# holds the contributor design notes: kept in the repository, left out of the site.
+
+site_name: espilon-probe
+site_description: One CLI for the physical layer (RF and hardware buses), the same commands against a virtual target and on real hardware.
+site_url: https://probe.espilon.net/
+site_author: Espilon
+copyright: espilon-probe is free software, GPL-3.0-or-later.
+
+repo_name: EspilonOrg/espilon-probe
+repo_url: https://github.com/EspilonOrg/espilon-probe
+edit_uri: ""
+
+exclude_docs: |
+  design/
+  requirements.txt
+  requirements.in
+  Dockerfile
+  nginx.conf
+
+theme:
+  name: material
+  # Templates of the Espilon header, drawer and footer (partials/header.html, nav.html,
+  # footer.html). Under contrib/docs-site/ because the image copies that directory and the sdist
+  # grafts it, so the site builds from both.
+  custom_dir: contrib/docs-site/overrides
+  logo: assets/brand/espilon-mark.png
+  favicon: assets/brand/favicon.png
+  language: en
+  # The "Board" palette of the Espilon sites first, so it is what a visitor gets; the light
+  # "Datasheet" palette is one click away in the header. The colours themselves are in
+  # assets/brand/board.css, keyed on the scheme name.
+  palette:
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Light
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark
+  # No font from a third-party server: IBM Plex is served from the site itself
+  # (docs/assets/fonts/, declared in assets/brand/board.css).
+  font: false
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - navigation.tracking
+    - toc.follow
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+
+# The links of the header, of the drawer on small screens and of the footer.
+extra:
+  generator: false
+  espilon_links:
+    - name: Learn
+      link: https://learn.espilon.net
+    - name: GitHub
+      link: https://github.com/EspilonOrg/espilon-probe
+    - name: espilon.net
+      link: https://espilon.net
+
+# Build hooks (contrib/docs-site/hooks/): one 404 page per language (the French build used to
+# overwrite the root one), one search index per language (an English page's `search_fr:` words go
+# into the French one), and the package version shown in the footer, read from
+# src/espilon_probe/__init__.py; the code blocks highlighted for reading, copied as commands only
+# and readable on a phone.
+hooks:
+  - contrib/docs-site/hooks/i18n_404.py
+  - contrib/docs-site/hooks/i18n_search.py
+  - contrib/docs-site/hooks/probe_version.py
+  - contrib/docs-site/hooks/console_blocks.py
+
+extra_css:
+  - assets/fonts/plex.css
+  - assets/brand/board.css
+
+# The recordings: tap to open full size on a small screen, a button to stop each one, held still
+# for a reader who asked the system for reduced motion. site.js: the search panel and the theme
+# switch at the keyboard, the fading top edge of a scrolled navigation.
+extra_javascript:
+  - assets/brand/recordings.js
+  - assets/brand/site.js
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - pymdownx.details
+  # the language on each block's class (language-python, ...): contrib/docs-site/hooks/
+  # console_blocks.py wraps a shell-like block on a phone and lets highlighted code scroll
+  - pymdownx.highlight:
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+
+plugins:
+  - search
+  # English everywhere; French on three pages (the home page, Install, Your first target), as
+  # <page>.fr.md next to the English one. A French page that does not exist falls back to the
+  # English one, and each French page says which pages exist in French.
+  - i18n:
+      docs_structure: suffix
+      fallback_to_default: true
+      reconfigure_material: true
+      reconfigure_search: true
+      languages:
+        - locale: en
+          default: true
+          name: English
+          build: true
+        - locale: fr
+          name: Français
+          build: true
+          copyright: espilon-probe est un logiciel libre, GPL-3.0-or-later.
+          site_description: Une seule ligne de commande pour la couche physique (radio et bus matériels), les mêmes commandes sur une cible virtuelle et sur du vrai matériel.
+          # Every title of the nav, so the French menu is French throughout. Backend names
+          # (serial, hci, ...) and protocol names stay as they are typed.
+          nav_translations:
+            Home: Accueil
+            Getting started: Démarrer
+            Install: Installation
+            probe demo and the wizard: probe demo et l'assistant
+            Your first target: Votre première cible
+            Concepts: Concepts
+            Protocols: Protocoles
+            ESP32 eFuse and secure boot: eFuses et secure boot de l'ESP32
+            Protocol conventions: Conventions des protocoles
+            Real hardware: Matériel réel
+            Tested hardware: Matériel testé
+            Serve a device: Servir un appareil
+            Deploy probe-bridge: Déployer probe-bridge
+            Write a target: Écrire une cible
+            Reference: Référence
+            CLI reference: Référence CLI
+            Core verbs: Verbes communs
+            Wire protocol v1: Protocole réseau v1
+            Environment and exit codes: Environnement et codes de sortie
+            FAQ: FAQ
+            Roadmap: Feuille de route
+            Changelog: Journal des versions
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Install: getting-started/install.md
+      - probe demo and the wizard: getting-started/demo.md
+      - Your first target: getting-started/first-target.md
+  - Concepts: concepts.md
+  - Protocols:
+      - protocols/index.md
+      - BLE: protocols/ble.md
+      - CAN: protocols/can.md
+      - UART: protocols/uart.md
+      - Zigbee: protocols/zigbee.md
+      - JTAG: protocols/jtag.md
+      - SPI: protocols/spi.md
+      - I2C: protocols/i2c.md
+      - ESP32 eFuse and secure boot: protocols/esp.md
+      - Sub-GHz: protocols/subghz.md
+      - Protocol conventions: protocol-conventions.md
+  - Real hardware:
+      - hardware/index.md
+      - serial (UART): hardware/serial.md
+      - socketcan (CAN): hardware/socketcan.md
+      - hci (BLE): hardware/hci.md
+      - ftdi (SPI): hardware/ftdi.md
+      - Tested hardware: hardware/validation.md
+  - Serve a device:
+      - Deploy probe-bridge: server/probe-bridge.md
+      - Write a target: server/write-a-target.md
+  - Reference:
+      - CLI reference:
+          - reference/cli/index.md
+          - Core verbs: reference/cli/core.md
+          - BLE GATT: reference/cli/gatt.md
+          - CAN: reference/cli/can.md
+          - UART: reference/cli/uart.md
+          - JTAG: reference/cli/jtag.md
+          - SPI: reference/cli/spi.md
+          - I2C: reference/cli/i2c.md
+          - ESP32 eFuse and secure boot: reference/cli/esp.md
+          - Sub-GHz: reference/cli/subghz.md
+          - probe-bridge: reference/cli/probe-bridge.md
+      - Wire protocol v1: reference/wire-protocol.md
+      - Environment and exit codes: reference/environment.md
+  - FAQ: faq.md
+  - Roadmap: roadmap.md
+  - Changelog: changelog.md

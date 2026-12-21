@@ -1,6 +1,6 @@
 """SPI protocol (master role): device transactions + the `spi` verb group over Backend.op.
 
-Shape: TRANSACTION/REGISTER (see docs/protocols/spi.md). The probe acts as SPI MASTER, so it
+Shape: TRANSACTION/REGISTER (see docs/design/protocols/spi.md). The probe acts as SPI MASTER, so it
 does not passively sniff its own bus; `sniff`/`inject`/`replay` are GATED OUT (the protocol
 advertises only ["scan", "spi"] and the CLI capability gate refuses the rest cleanly).
 Passive bus sniffing (a logic-analyzer tap on someone else's SPI) is a different hardware
@@ -27,6 +27,7 @@ from ..core.errors import ProbeError
 from ..core.fields import as_int, hex_bytes
 from ..core.frame import DLT_USER_PROBE_SPI, PcapWriter
 from ..core.wire import Frame
+from ..core.render import safe_text as _safe_text
 
 PROTOCOL = "spi"
 VERBS = ["scan", "spi"]
@@ -38,7 +39,20 @@ PCAP_DLT = DLT_USER_PROBE_SPI           # 148, optional transaction pcap only
 DUMP_MAX_BYTES = 32 * 1024 * 1024
 _READ_CHUNK_BYTES = 4096
 
-# transaction pcap op codes (docs/protocols/spi.md section 4)
+# Single-shot `spi.read` ceiling: the raw `read` verb is not chunked, so without a bound a hostile
+# `--len 0x40000000` would clock 1 GiB over USB. It reuses the dump ceiling concept - a single read
+# can never exceed what a whole dump may cover. The guard lives here (so it holds for every client)
+# and is mirrored in the ftdi medium (so it holds regardless of client).
+READ_MAX_BYTES = DUMP_MAX_BYTES
+
+# The wire `spi.read` op carries a 24-bit start address (docs/design/protocols/spi.md), so the
+# reachable byte range is 0..0xFFFFFF (16 MiB). A range past this needs 4-byte addressing, deferred
+# to a later increment; `dump` refuses such a request UP FRONT rather than failing mid-loop with a
+# partial file.
+ADDR_24BIT_MAX = 0xFFFFFF
+_ADDR_24BIT_REACH = ADDR_24BIT_MAX + 1
+
+# transaction pcap op codes (docs/design/protocols/spi.md section 4)
 _OP_ID = 1
 _OP_READ = 2
 _OP_WRITE = 3
@@ -64,7 +78,7 @@ def _result(backend: Backend, verb: str, **kwargs) -> dict:
     if res is None:
         raise ProbeError(f"backend returned a null result for {verb}")
     if not isinstance(res, dict):
-        raise ProbeError(f"backend returned a non-object result for {verb}: {res!r}")
+        raise ProbeError(f"backend returned a non-object result for {verb}: '{_safe_text(res, limit=80)}'")
     return res
 
 
@@ -78,6 +92,12 @@ def read(backend: Backend, addr: int, length: int, cs: int = 0) -> dict:
     # never reaches the backend (the same bound `dump` enforces, applied to the sugar's core op).
     if length <= 0:
         raise ProbeError(f"spi read: length {length} must be positive")
+    # ...and bounded: the raw `read` verb is not chunked, so an over-large `--len` (e.g.
+    # 0x40000000) would clock a gigabyte over USB. Refuse it before it reaches the backend.
+    if length > READ_MAX_BYTES:
+        raise ProbeError(
+            f"spi read: length {length} exceeds the single-read ceiling {READ_MAX_BYTES} bytes; "
+            f"refusing an unbounded read")
     return _result(backend, "spi.read", addr=addr, len=length, cs=cs)
 
 
@@ -130,6 +150,14 @@ def dump(backend: Backend, length: int, out_path: str, addr: int = 0,
         raise ProbeError(
             f"spi dump: length {length} exceeds the client ceiling {DUMP_MAX_BYTES} bytes; "
             f"refusing an unbounded dump")
+    # The reachable range is bounded by the wire op's 24-bit address. A dump past 0xFFFFFF would
+    # otherwise fail MID-LOOP once `cur` crossed the reach, leaving a partial file on disk. Refuse
+    # UP FRONT, before opening the output, so nothing is written. 4-byte addressing is a later
+    # increment; until then the effective dump ceiling is the 16 MiB reach.
+    if length > 0 and addr + length > _ADDR_24BIT_REACH:
+        raise ProbeError(
+            f"spi dump: range 0x{addr:x}..0x{addr + length - 1:x} exceeds the 24-bit address reach "
+            f"(0x{ADDR_24BIT_MAX:06x}); 4-byte addressing is not supported yet")
 
     pw = PcapWriter(pcap_path, DLT_USER_PROBE_SPI) if pcap_path else None
     written = 0

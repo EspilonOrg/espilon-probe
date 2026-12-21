@@ -12,7 +12,9 @@ venv/
 *.cap
 .DS_Store
 
-# local agent/editor config - never tracked
-.claude/
+# local editor config - never tracked
 .idea/
 .vscode/
+
+# documentation site build output (mkdocs build)
+site/

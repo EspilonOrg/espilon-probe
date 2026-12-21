@@ -30,16 +30,39 @@ def test_config_path_uses_xdg(monkeypatch, tmp_path):
     assert config.config_path() == str(tmp_path / "x" / "probe" / "config.json")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX fallback: ~ is $HOME (Windows: APPDATA)")
 def test_config_path_falls_back_to_dot_config(monkeypatch):
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setenv("HOME", "/home/somebody")
     assert config.config_path() == "/home/somebody/.config/probe/config.json"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX fallback: ~ is $HOME (Windows: APPDATA)")
 def test_empty_xdg_falls_back_to_dot_config(monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", "")
     monkeypatch.setenv("HOME", "/home/somebody")
     assert config.config_path() == "/home/somebody/.config/probe/config.json"
+
+
+def test_windows_uses_appdata_without_xdg(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", "")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    assert config.config_path(os_name="nt") == os.path.join(str(tmp_path / "Roaming"), "probe",
+                                                            "config.json")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "x"))       # XDG still wins
+    assert config.config_path(os_name="nt") == os.path.join(str(tmp_path / "x"), "probe",
+                                                            "config.json")
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.delenv("APPDATA")                                     # neither: the home fallback
+    assert config.config_path(os_name="nt") == os.path.join(os.path.expanduser("~"), ".config",
+                                                            "probe", "config.json")
+
+
+def test_posix_ignores_appdata(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", "")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    assert config.config_path(os_name="posix") == os.path.join(os.path.expanduser("~"), ".config",
+                                                               "probe", "config.json")
 
 
 # --- config.py: round-trip, merge, perms, atomicity --------------------------------------------
@@ -54,6 +77,8 @@ def test_save_merges_and_preserves_other_keys():
     assert config.load() == {"backend": "hci", "target": "PROTO-FOB"}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes: on Windows a mode sets the read-only "
+                                            "bit only (the file is as private as the profile)")
 def test_file_and_dir_permissions_are_locked_down():
     config.save({"backend": "hci"})
     path = config.config_path()
@@ -141,16 +166,17 @@ def test_config_beats_default(monkeypatch):
 
 
 def test_regression_no_config_reproduces_today(monkeypatch):
-    # With NO config file, resolution must equal the historical env-or-default behaviour.
+    # With NO config file, resolution must equal the env-or-default behaviour. The line rate has no
+    # default any more: None means none asked, so none is sent (the target keeps its own).
     monkeypatch.delenv("ESP_PROBE_BACKEND", raising=False)
     monkeypatch.delenv("ESP_PROBE_TARGET", raising=False)
     a = _resolved()                                    # nothing anywhere
-    assert (a.backend, a.target, a.baud) == ("virtual", None, 115200)
+    assert (a.backend, a.target, a.baud) == ("virtual", None, None)
 
     monkeypatch.setenv("ESP_PROBE_BACKEND", "hci")
     monkeypatch.setenv("ESP_PROBE_TARGET", "PROTO-7")
     a = _resolved()
-    assert (a.backend, a.target, a.baud) == ("hci", "PROTO-7", 115200)   # env still honoured
+    assert (a.backend, a.target, a.baud) == ("hci", "PROTO-7", None)     # env still honoured
 
 
 def test_baud_has_no_env(monkeypatch):

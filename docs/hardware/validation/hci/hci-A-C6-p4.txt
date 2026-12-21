@@ -1,0 +1,210 @@
+Script started on 2026-12-19 17:56:58+01:00 [COMMAND="./runbook-A-C6-p4.sh" <not executed on terminal>]
+
+### P0 état initial
+$ probe --version
+espilon-probe 0.1.0 (wire protocol 1)
+rc=0 t=0.04
+$ lien
+Device [masked] not available
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+rc=0 t=1.12
+
+### H05 bande gatt_smoke à la main (handles relevés par gatt enum)
+$ probe --backend hci --target probe-gatt gatt enum | tee H05-p4-enum.out
+0x0007  00002a05-0000-1000-8000-00805f9b34fb  indicate
+0x000a  00002b3a-0000-1000-8000-00805f9b34fb  read
+0x000c  00002b29-0000-1000-8000-00805f9b34fb  read,write
+0x000f  00000002-e5b1-4f00-9c00-70726f626500  read
+0x0012  00000011-e5b1-4f00-9c00-70726f626500  write-without-response,write
+0x0014  00000012-e5b1-4f00-9c00-70726f626500  read
+rc=0 t=1.55
+handles: fw=0x000f unlock=0x0012 secret=0x0014
+$ probe --backend hci --target probe-gatt gatt read 0x000f
+pilot-1
+rc=0 t=0.42
+$ probe --backend hci --target probe-gatt gatt read 0x0012
+probe: ATT error 0x02 (Read Not Permitted)
+rc=1 t=0.13
+$ probe --backend hci --target probe-gatt gatt write 0x000f 01
+probe: ATT error 0x03 (Write Not Permitted)
+rc=1 t=0.13
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+00000000
+rc=0 t=0.13
+$ probe --backend hci --target probe-gatt gatt write 0x0012 aabbccdd
+ok
+rc=0 t=0.13
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+00000000
+rc=0 t=0.13
+$ probe --backend hci --target probe-gatt gatt write 0x0012 01020304
+ok
+rc=0 t=0.13
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+pilot-secret
+rc=0 t=0.13
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+I (498341) probe-gatt: disconnected; reason=0x213, relockI (1697091) probe-gatt: connected (conn 0), locked
+I (1699281) probe-gatt: unlocked (conn 0)
+rc=0 t=0.20
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=748521 (PID exact du rendez-vous)
+pid 748521 retire
+rc=0 t=2.70
+$ lien
+	Paired: no
+	Connected: no
+rc=0 t=0.02
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+I (1702341) probe-gatt: disconnected; reason=0x213, relocked
+rc=0 t=0.20
+
+### CONF make conformance-gatt-real TARGET=[masked] (9fded95)
+$ make -C ../_src-9fded95 conformance-gatt-real TARGET=[masked] PYTHON=python 2>&1
+make: Entering directory 'p6/_src-9fded95'
+python -m conformance.run_gatt --real-target [masked] \
+	conformance/tapes/gatt_smoke.json
+real peripheral: [masked]
+real layout (record-then-encode, uuid short -> handle): 0002->0x000f, 0011->0x0012, 0012->0x0014
+0    gatt enum                  '0x0003  0000...'  OK
+1    gatt read 0x0003           'pilot-1\n'        OK
+2    gatt read 0x0006           ''                 OK
+3    gatt write 0x0003 01       ''                 OK
+4    gatt read 0x0008           '00000000\n'       OK
+5    gatt write 0x0006 aabbccdd 'ok\n'             OK
+6    gatt read 0x0008           '00000000\n'       OK
+7    gatt write 0x0006 01020304 'ok\n'             OK
+8    gatt read 0x0008           'pilot-secret\n'   OK
+----------------------------------------------------------------------
+tape oracle on virtual: OK; on real: OK
+
+RESULT: PASS (virtual == real by uuid, content present)
+make: Leaving directory 'p6/_src-9fded95'
+rc=0 t=5.65
+
+### CONF-fin état du lien et annonce
+$ lien
+	Paired: no
+	Connected: no
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+I (1705271) probe-gatt: connected (conn 0), locked
+I (1706921) probe-gatt: unlocked (conn 0)
+I (1709221) probe-gatt: disconnected; reason=0x213, relocked
+rc=0 t=0.18
+$ annonce
+[filtre: 6 ligne(s) d'autres appareils masquee(s)]
+1
+rc=0 t=6.15
+
+### CONF-bis second passage d'affilée (D2 : aucun lien laissé ouvert)
+$ make -C ../_src-9fded95 conformance-gatt-real TARGET=[masked] PYTHON=python 2>&1 | tail -4
+tape oracle on virtual: OK; on real: OK
+
+RESULT: PASS (virtual == real by uuid, content present)
+make: Leaving directory 'p6/_src-9fded95'
+rc=0 t=5.67
+$ lien
+	Paired: no
+	Connected: no
+rc=0 t=0.02
+$ annonce
+[filtre: 8 ligne(s) d'autres appareils masquee(s)]
+1
+rc=0 t=6.10
+
+### H01 info sans cible puis avec cible
+$ probe --backend hci info
+backend: hci   protocol: ble   shape: transaction   channels:    verbs: scan   server: probe-bridge/0.1.0
+rc=0 t=0.08
+$ probe --backend hci --target probe-gatt info
+backend: hci   protocol: ble   shape: transaction   channels:    verbs: scan,gatt   server: probe-bridge/0.1.0
+rc=0 t=0.22
+$ probe --backend hci gatt enum
+probe: 'gatt' is not supported on protocol 'ble' (supported: scan); pass --target <address or name> to connect to a peripheral (`probe --backend hci scan` lists them)
+rc=1 t=0.08
+
+### H04 gatt enum trié par handle (deux liens)
+$ probe --backend hci --target probe-gatt gatt enum | tee H04-p4-a.out
+0x0007  00002a05-0000-1000-8000-00805f9b34fb  indicate
+0x000a  00002b3a-0000-1000-8000-00805f9b34fb  read
+0x000c  00002b29-0000-1000-8000-00805f9b34fb  read,write
+0x000f  00000002-e5b1-4f00-9c00-70726f626500  read
+0x0012  00000011-e5b1-4f00-9c00-70726f626500  write-without-response,write
+0x0014  00000012-e5b1-4f00-9c00-70726f626500  read
+rc=0 t=1.79
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=750051 (PID exact du rendez-vous)
+pid 750051 retire
+rc=0 t=2.69
+$ probe --backend hci --target probe-gatt gatt enum | tee H04-p4-b.out
+0x0007  00002a05-0000-1000-8000-00805f9b34fb  indicate
+0x000a  00002b3a-0000-1000-8000-00805f9b34fb  read
+0x000c  00002b29-0000-1000-8000-00805f9b34fb  read,write
+0x000f  00000002-e5b1-4f00-9c00-70726f626500  read
+0x0012  00000011-e5b1-4f00-9c00-70726f626500  write-without-response,write
+0x0014  00000012-e5b1-4f00-9c00-70726f626500  read
+rc=0 t=1.08
+$ cmp H04-p4-a.out H04-p4-b.out && echo ORDRE_IDENTIQUE
+ORDRE_IDENTIQUE
+rc=0 t=0.00
+$ sort -c H04-p4-a.out && echo TRIE_PAR_HANDLE
+TRIE_PAR_HANDLE
+rc=0 t=0.00
+
+### H06 déverrouillage, arrêt du daemon par PID, nouveau lien verrouillé
+$ probe --backend hci --target probe-gatt gatt write 0x0012 01020304
+ok
+rc=0 t=0.24
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+pilot-secret
+rc=0 t=0.13
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=750255 (PID exact du rendez-vous)
+pid 750255 retire
+rc=0 t=2.48
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+00000000
+rc=0 t=1.38
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+I (1718251) probe-gatt: connected (conn 0), locked
+I (1719881) probe-gatt: unlocked (conn 0)
+I (1722221) probe-gatt: disconnected; reason=0x213, relocked
+I (1730941) probe-gatt: connected (conn 0), locked
+I (1734191) probe-gatt: disconnected; reason=0x213, relocked
+I (1734711) probe-gatt: connected (conn 0), locked
+I (1735541) probe-gatt: unlocked (conn 0)
+I (1738201) probe-gatt: disconnected; reason=0x213, relocked
+I (1738721) probe-gatt: connected (conn 0), locked
+rc=0 t=0.22
+
+### FIN arrêt de mes daemons, état du lien, annonce
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=750747 (PID exact du rendez-vous)
+pid 750747 retire
+rc=0 t=2.58
+$ stop_d hci any
+# arrêt du daemon hci 'any' pid=749881 (PID exact du rendez-vous)
+pid 749881 retire
+rc=0 t=0.15
+$ stop_d serial /dev/serial/by-id/[masked]
+# arrêt du daemon serial '/dev/serial/by-id/[masked]' pid=748337 (PID exact du rendez-vous)
+pid 748337 retire
+rc=0 t=0.15
+$ lien
+	Paired: no
+	Connected: no
+rc=0 t=0.04
+$ annonce
+[filtre: 8 ligne(s) d'autres appareils masquee(s)]
+1
+rc=0 t=6.25
+$ stop_d hci any
+# arrêt du daemon hci 'any' pid=750849 (PID exact du rendez-vous)
+pid 750849 retire
+rc=0 t=0.15
+$ ls p6/hci/run-p4/espilon-probe/*.json 2>/dev/null; true
+rc=0 t=0.00
+
+Script done on 2026-12-19 17:57:53+01:00 [COMMAND_EXIT_CODE="0"]

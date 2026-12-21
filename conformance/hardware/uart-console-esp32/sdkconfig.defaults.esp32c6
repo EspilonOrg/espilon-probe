@@ -1,0 +1,15 @@
+# ESP32-C6 (RISC-V) additions, appended by ESP-IDF to sdkconfig.defaults when IDF_TARGET=esp32c6.
+# Build: idf.py -B build-c6 -DIDF_TARGET=esp32c6 -DSDKCONFIG=build-c6/sdkconfig build
+
+# The console line is the built-in USB-Serial-JTAG port, owned by the app through its driver.
+# Detach the IDF console from it too: no primary console, no secondary console, so no log line
+# or stray printf can land on the console port.
+CONFIG_ESP_CONSOLE_NONE=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# Keep the USB-Serial-JTAG peripheral clocked at startup (it is the console line).
+CONFIG_USJ_ENABLE_USB_SERIAL_JTAG=y
+
+# CRITICAL - the ROM log stays as shipped. Every other choice of this option BURNS AN EFUSE at
+# the first app boot (esp_rom/Kconfig.projbuild). The firmware must never touch an eFuse.
+CONFIG_BOOT_ROM_LOG_ALWAYS_ON=y

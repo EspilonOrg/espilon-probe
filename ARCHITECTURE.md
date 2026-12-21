@@ -34,9 +34,10 @@ tools on it.
 
 The docs split in two: a lean **user-facing** set and internal **design notes** for contributors.
 
-- [`docs/cli.md`](docs/cli.md) - the CLI surface, and [`docs/protocols/`](docs/protocols/) - the
+- [`docs/reference/cli/`](docs/reference/cli/index.md) - the CLI surface (generated from the
+  parsers by `scripts/gen_cli_ref.py`), and [`docs/protocols/`](docs/protocols/) - the
   per-protocol codec specs.
-- [`docs/wire-protocol.md`](docs/wire-protocol.md) - the wire contract a bridge implements.
+- [`docs/reference/wire-protocol.md`](docs/reference/wire-protocol.md) - the normative wire contract a server implements.
 - [`docs/design/`](docs/design/) - the decision records and buildable pilot specs;
   [`docs/design/00-architecture.md`](docs/design/00-architecture.md) is the source of truth for the
   transport/bridge model, the two payload shapes (FRAMED / RAW-STREAM), and the backend spectrum,

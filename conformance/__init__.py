@@ -1,10 +1,10 @@
-"""espilon-probe conformance harness (docs/design/04-conformance.md).
+"""espilon-probe conformance harness (docs/design/03-conformance.md).
 
 Proves the fidelity contract: the SAME command tape run against a VIRTUAL bridge and a REAL bridge
 is observationally equal. This package is generalist and client-side - tapes name `probe` verbs
 (argv), never flags or device internals - and it ships with the tool so a reviewer can run it.
 
-The UART pilot (docs/protocols/uart.md, sequence position 1) proves the RAW-STREAM plumbing with
+The UART pilot (docs/design/protocols/uart.md, sequence position 1) proves the RAW-STREAM plumbing with
 zero hardware: a pty is the "real" side. It stands up
   - a minimal UART `Console` model (this package, `console.py`);
   - a VIRTUAL bridge that serves the Console over the TCP stream tunnel (`virtual_bridge.py`);

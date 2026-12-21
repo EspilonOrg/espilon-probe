@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import glob
 import importlib.util
+import os
 import sys
 from dataclasses import dataclass, field
 
 from . import config
+from .core import platforms
 
 # Menu control tokens returned by `choose`.
 _QUIT = "\x00quit"
@@ -70,8 +72,44 @@ class BackendChoice:
 # Passive auto-detect (D8): cheap, side-effect-free, local-host-only. No subprocess, no bleak
 # import, no radio power, no wire.
 # --------------------------------------------------------------------------------------------
+# USB-UART device nodes: Linux, then macOS. macOS names one /dev/cu.<driver>-<location>; the cu.*
+# (callout) node is the one to open, its /dev/tty.* twin waits for carrier on open.
+_SERIAL_GLOBS = ("/dev/ttyUSB*", "/dev/ttyACM*",
+                 "/dev/cu.usbserial*", "/dev/cu.usbmodem*", "/dev/cu.SLAB_USBtoUART*",
+                 "/dev/cu.wchusbserial*")
+
+
 def _serial_devices() -> list:
-    return sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
+    if platforms.is_windows():
+        return _windows_com_ports()
+    return sorted({dev for pattern in _SERIAL_GLOBS for dev in glob.glob(pattern)})
+
+
+def _windows_com_ports() -> list:
+    """The COM ports Windows has, from the registry key its serial drivers fill
+    (HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM: one value per port, the data is its name), in port
+    order. A read-only look, like the globs: no port is opened."""
+    try:
+        import winreg
+    except ImportError:
+        return []
+    try:
+        key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM")
+    except OSError:
+        return []
+    ports = set()
+    with key:
+        index = 0
+        while True:
+            try:
+                _, value, _ = winreg.EnumValue(key, index)
+            except OSError:
+                break
+            name = platforms.com_port_name(str(value))
+            if name:
+                ports.add(name)
+            index += 1
+    return sorted(ports, key=lambda n: int(n[3:]))
 
 
 def _can_interfaces() -> list:
@@ -80,7 +118,7 @@ def _can_interfaces() -> list:
         try:
             with open(type_path, encoding="utf-8") as fh:
                 if fh.read().strip() == "280":          # ARPHRD_CAN
-                    ifaces.append(type_path.split("/")[-2])
+                    ifaces.append(os.path.basename(os.path.dirname(type_path)))
         except OSError:
             continue
     return ifaces
@@ -109,7 +147,8 @@ def detect_backends(cfg: dict) -> list:
     if can:
         out.append(BackendChoice("socketcan", "CAN bus (socketcan)", devices=can))
     out.append(BackendChoice("virtual", "Virtual lab target", detail="always available"))
-    return out
+    # Never offer what this host refuses (core/platforms.py): picking it would only print the refusal.
+    return [c for c in out if platforms.backend_refusal(c.name) is None]
 
 
 # --------------------------------------------------------------------------------------------
@@ -213,7 +252,7 @@ class Wizard:
         self.cfg = cfg or {}
         self.stdin = stdin if stdin is not None else sys.stdin
         self.stdout = stdout if stdout is not None else sys.stdout
-        self.baud = self.cfg.get("baud", 115200)
+        self.baud = self.cfg.get("baud")    # None: no line rate asked, none sent
 
     # -- small IO helpers ---------------------------------------------------------------------
     def say(self, *parts) -> None:
@@ -534,10 +573,15 @@ class Wizard:
                 return
             if picked == "console":
                 self._teach(self._base_argv(choice, target) + ["uart", "console"])
+                refusal = platforms.console_refusal()
+                if refusal is not None:
+                    self.say("  " + refusal)
+                    continue
                 if not sys.stdin.isatty():
                     self.say("  console needs an interactive terminal")
                     continue
-                banner = f"[probe] attached to {target or 'target'} (uart, {self.baud} baud) - escape: Ctrl-]"
+                rate = f", {self.baud} baud" if self.baud is not None else ""
+                banner = f"[probe] attached to {target or 'target'} (uart{rate}) - escape: Ctrl-]"
                 channel = backend.stream_open("duplex")
                 console.run_console(channel, local_echo=False, eol="cr", attach_banner=banner)
             elif picked == "send":

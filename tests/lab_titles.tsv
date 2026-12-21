@@ -1,0 +1,12 @@
+# The Espilon Learn labs the documentation links to: slug, then the title the lab carries on Learn.
+# Read from Espilon-Challenges origin/main 79aa36e, `title:` of lab/**/lab.yaml (the file says it
+# follows the production row). tests/test_docs_lab_titles.py holds every link to it.
+lab-probe-tutorial	probe tutorial: your first five minutes
+lab-uart-bootloader	U-Boot Debug Header Secrets
+lab-can-uds-unlock	CAN UDS Security Access
+lab-ble-smart-lock	BLE Smart Lock
+lab-spi-flash-unlock	SPI NOR Flash Read-Lock Unlock
+lab-jtag-debug-unlock	JTAG Debug Unlock
+lab-zigbee-onoff	Zigbee On/Off and Network-Key Recovery
+lab-subghz-remote-replay	Sub-GHz Fixed-Code Remote Replay
+lab-esp32-secure-boot	ESP32 Secure Boot Hardening

@@ -1,177 +1,119 @@
-# Protocol: sub-GHz
+---
+description: "Find active sub-GHz frequencies, capture OOK and FSK packets, replay a fixed code and craft one, as rtl_433 and URH do."
+search_fr: radio, télécommande, fréquence, capture, modulation
+search:
+  boost: 6
+---
 
-**Status:** shape `packet` (radio). The `virtual` backend works today; the real `sdr`
-backend is not built yet.
+# Sub-GHz
 
-Read `../protocol-conventions.md` first. This doc specifies `protocols/subghz.py` and what a
-virtual backend must simulate; the same `probe subghz`/`sniff`/`replay` commands drive the future
-`sdr` backend unchanged.
+The 433, 868 and 915 MHz ISM bands, where remotes, sensors, doorbells and gate openers talk in
+simple OOK or FSK: find the active frequencies, capture packets, replay a fixed code, transmit a
+crafted one. This is what you do with an RTL-SDR and `rtl_433`, a HackRF and URH, or a CC1101.
 
-## 1. What it models
+!!! lab "Try it on an Espilon lab"
+    The [Sub-GHz Fixed-Code Remote Replay](https://learn.espilon.net/learn/labs/lab-subghz-remote-replay) lab
+    on Espilon Learn runs this protocol. Start the lab, then point `probe` at the port its panel
+    shows. Against the lab, the commands of this page run without `--backend` and `--target`.
 
-An operator with an SDR (HackRF / RTL-SDR via SoapySDR) or a CC1101-class transceiver
-working the ISM bands (433 / 868 / 915 MHz) against simple OOK/ASK and 2-FSK devices:
-remotes, sensors, alarm fobs, garage/gate openers.
+    ```console
+    $ export ESP_PROBE=tcp://espilon.net:PORT
+    $ probe info
+    $ probe subghz bands
+    $ probe scan --band 433
+    $ probe sniff -w fob.pcap --freq 433.92M --mod ook -t 10
+    ```
 
-- scan a band for active frequencies / energy (a quick spectrum/energy sweep),
-- sniff/capture demodulated packets to a pcap,
-- transmit (inject) a crafted packet on a frequency+modulation,
-- replay a previously captured packet (the classic fixed-code remote replay),
-- get a demod HINT (modulation/bitrate/encoding guess) to help the operator pick params.
+    `PORT` is the number on the lab's panel. In PowerShell, the first line is:
 
-Unlike JTAG/SPI this IS a radio: packet/sample oriented, so the four core verbs apply. They
-are BOUNDED per `protocol-conventions.md` rule 4.
+    ```powershell
+    $env:ESP_PROBE="tcp://espilon.net:PORT"
+    ```
 
-Tradecraft mapping:
-
-| Real tool | probe verb |
+| Property | Value |
 |---|---|
-| `rtl_power` / quick energy sweep | `probe scan` |
-| `rpitx`/`urh` capture, `rtl_433` | `probe sniff -w cap.pcap --freq 433.92M --mod ook` |
-| `urh`/`rfcat` transmit | `probe inject --hex ... --freq ... --mod ...` |
-| replay a fixed-code remote | `probe replay -r cap.pcap` |
-| `urh` auto-detect / `rtl_433 -A` | `probe subghz demod -r cap.pcap` |
+| Shape | `packet` (radio) |
+| Verbs | `scan`, `sniff`, `inject`, `replay`, `subghz` (`demod`, `bands`) |
+| Real backend | none in 1.0: virtual targets only (`sdr` is on the [Roadmap](../roadmap.md)) |
+| Capture link type | 147, `DLT_USER0`, with the 8-byte header below |
+| Reference | [`probe subghz`](../reference/cli/subghz.md), [core verbs](../reference/cli/core.md) |
 
-## 2. Shape and verb set
+## Bands and scan
 
-Shape: PACKET (radio). All four core verbs apply, BOUNDED.
-
-Core verbs:
-
-| Core verb | sub-GHz | Notes |
-|---|---|---|
-| `scan` | OFFERED | band energy sweep -> active frequencies |
-| `sniff` | OFFERED, BOUNDED | demod packets to pcap; client enforces count/seconds/timeout |
-| `inject` | OFFERED | transmit one packet on `--freq`/`--mod` |
-| `replay` | OFFERED | re-transmit captured packets; DLT-vs-session validated |
-
-No core verb is gated out. The radio-specific args (`--freq`, `--mod`, `--rate`) extend the
-existing core verbs rather than adding new ones, so the surface stays uniform with the other
-PACKET protocols.
-
-Protocol verbs (group `subghz`):
-
-| CLI | op verb | args | returns |
-|---|---|---|---|
-| `probe subghz demod` | `subghz.demod` | `-r cap.pcap` (or last capture) | `{modulation, bitrate, encoding, guess_conf}` |
-| `probe subghz bands` | `subghz.bands` | - | `{bands:[{name, lo, hi, default}]}` |
-
-`demod` is a HINT only (the conventions forbid building a solver into the client). It reads a
-capture the operator already has and reports a heuristic guess (OOK vs 2-FSK, bitrate,
-Manchester/PWM) so the operator can choose params; it does NOT decode the payload meaning.
-Decoding stays in the operator's stock tools (`rtl_433`, `urh`).
-
-Radio args added to the core verbs:
-
-```
-probe sniff  -w cap.pcap --freq 433.92M --mod ook [--rate 2000] [-c N] [-t S]
-probe inject --hex AABBCC  --freq 433.92M --mod ook [--rate 2000]
-probe scan   [--band 433|868|915]
-probe replay -r cap.pcap   [--freq F] [--mod M]      # defaults read from the pcap header
+```console
+$ probe subghz bands
+$ probe scan --band 433
 ```
 
-`--freq` accepts `433.92M` / `868.3M` / a raw Hz int. `--mod` in `{ook, ask, 2fsk, gfsk}`.
-`--rate` is baud/symbol-rate; default per band in `meta`.
+`subghz bands` lists the bands the target offers, with their range and default frequency. `scan`
+sweeps one band and lists the frequencies that show activity.
 
-## 3. `capabilities()` shape
+## Capture with `sniff`
 
-```python
-Capabilities(
-    protocol="subghz",
-    transport="virtual",                 # later "sdr" (SoapySDR) or "cc1101"
-    channels=[433920000, 868300000, 915000000],   # representative center freqs in Hz
-    verbs=["scan", "sniff", "inject", "replay", "subghz"],
-    meta={
-        "shape": "packet",               # contract item C2
-        "bands": [
-            {"name": "433", "lo": 433050000, "hi": 434790000, "default": 433920000},
-            {"name": "868", "lo": 863000000, "hi": 870000000, "default": 868300000},
-            {"name": "915", "lo": 902000000, "hi": 928000000, "default": 915000000},
-        ],
-        "modulations": ["ook", "ask", "2fsk", "gfsk"],
-        "default_rate": 2000,            # symbols/s
-        "sniff_default_seconds": 30.0,   # client ceiling when no bound given (rule 4)
-    },
-)
+```console
+$ probe sniff -w fob.pcap --freq 433.92M --mod ook -t 10
+$ probe sniff -w sensor.pcap --freq 868.3M --mod 2fsk --rate 4800 -c 5
 ```
 
-`channels` reuses the existing int-channel field with center frequencies in Hz, so
-`--channel` and `--freq` both resolve to a frequency; `info` prints them.
+- `--freq` takes `433.92M`, `868.3M`, `915M` or a number of Hz. A frequency the target does not
+  list is still used (a receiver can be tuned anywhere), with one warning naming the listed ones.
+- `--mod` is `ook`, `ask`, `2fsk` or `gfsk`; `--rate` the symbol rate, by default the band's.
+- What is captured is demodulated packets, not raw IQ samples.
 
-## 4. DLT and capture representation
+## Replay a fixed code
 
-sub-GHz captures demodulated PACKETS (not raw IQ - IQ is out of scope; we capture symbols,
-like `rtl_433` emits decoded packets). There is no perfectly-matching standard DLT for a
-generic ISM packet carrying our band/mod metadata, so we allocate
-`DLT_USER_PROBE_SUBGHZ = 147` (USER0) with a documented 8-byte pseudo-header so the capture
-self-describes the radio params (essential for a correct `replay`).
-
-Per-frame on-wire layout (`Frame.raw` = pseudo-header + payload), all multi-byte LE:
-
+```console
+$ probe replay -r fob.pcap
+$ probe replay -r fob.pcap --freq 433.92M --mod ook
 ```
+
+Each captured packet carries its own frequency, modulation and rate (the header below), so `replay`
+sends it back exactly as it was heard. `--freq`, `--mod` and `--rate` override those fields in
+every packet, the payload untouched. A pcap that is not sub-GHz (link type 147) is refused, and a
+packet whose header does not parse refuses the whole replay before anything is sent.
+
+## Transmit a crafted packet
+
+```console
+$ probe inject --hex aaaa55 --freq 433.92M --mod ook
+$ probe inject --hex aaaa55 --freq 433.92M --mod ook --rate 2000
+```
+
+`inject` needs `--freq` and `--mod` with a raw payload, or a whole packet with its header (one
+taken from a capture). Anything in between is refused with exit status 2, so nothing goes out on a
+frequency you did not choose.
+
+## A hint, not a decoder
+
+```console
+$ probe subghz demod -r fob.pcap
+```
+
+`demod` looks at a capture and guesses the modulation, bit rate and line coding (OOK or FSK,
+Manchester or PWM), so you can pick the right flags. It does not decode what the packet means:
+that is `rtl_433`'s and URH's job.
+
+## The capture format
+
+There is no standard pcap link type for a demodulated ISM packet with its radio settings, so the
+captures use `DLT_USER0` (147) and put an 8-byte header in front of each packet, little-endian:
+
+```text
 offset  size  field
-0       4     freq_hz       (center frequency, u32)
-4       1     modulation    (1=ook 2=ask 3=2fsk 4=gfsk)
-5       2     bitrate       (symbols/s, u16)
-7       1     payload_len   (bytes of demod payload following)
-8       ...   payload       (demodulated packet bytes)
+0       4     freq_hz       center frequency, Hz
+4       1     modulation    1 = ook, 2 = ask, 3 = 2fsk, 4 = gfsk
+5       2     bitrate       symbols per second
+7       1     payload_len   bytes of payload that follow
+8       ...   payload       the demodulated packet
 ```
 
-The `Frame.meta` carries the same params (`{freq, mod, rate}`) for tools that read the JSON
-side; the pseudo-header is the authoritative copy written into the pcap so the capture is
-replayable without external state. We ship the layout (this table), not a dissector; a
-trivial Lua/scapy reader decodes it, and stock tools see well-formed `USER0` records.
+Wireshark shows these records as raw `USER0` bytes; a few lines of Lua or Scapy decode them.
 
-`replay` reads `freq`/`mod`/`rate` from each frame's pseudo-header by default (so a captured
-remote replays on its original frequency) and validates the pcap DLT == 147, refusing a
-non-sub-GHz capture with `ProbeError` (rule 5). `--freq`/`--mod` on the CLI override the
-header.
+## From the tools you know
 
-Bound enforcement (rule 4): `sniff` REQUIRES `count` or `seconds`; if neither is given the
-client uses `meta.sniff_default_seconds` (30s). The client stops at
-`frames >= count OR elapsed >= seconds OR elapsed >= timeout` and then sends stop, regardless
-of further server frames. This is the explicit fix for the unbounded-sniff finding.
-
-## 5. What a virtual target must simulate
-
-A virtual target exposes an RF environment:
-
-- a set of emitters, each on a `freq`/`mod`/`bitrate`, periodically emitting a packet
-  payload (the target server pushes these as `FRAME` during a `sniff`). `scan` reports which
-  frequencies show energy.
-- a receiver model for `inject`/`replay`: the device accepts a transmitted packet only if
-  `freq`/`mod`/`rate` match within tolerance AND the payload matches what the device expects
-  (e.g. the exact fixed-code of a remote). A matching transmit mutates device state
-  (door "opens").
-- a gated response behind a correct transmit. Two canonical shapes:
-  1. fixed-code replay: sniff the remote's packet, replay it, the device unlocks and the
-     target emits a result (as a subsequent FRAME or an `op` result).
-  2. rolling/encoded: the operator must `subghz demod` to find the encoding, craft the
-     right payload, and `inject` it. The result is delivered over the wire on success.
-
-Backend hooks a virtual target implements:
-
-```
-on_scan()                    -> [{freq, energy, mod?}]      # active frequencies
-on_sniff(freq, mod, ...)     -> yields FRAME(raw=pseudohdr+payload) until client bound
-on_inject(frame, freq, mod)  -> {ok}    # match -> mutate state, maybe emit a result frame
-on_replay(frames)            -> {count}
-on_op("subghz.demod", cap)   -> {modulation, bitrate, encoding, guess_conf}
-on_op("subghz.bands")        -> {bands:[...]}
-```
-
-Same-commands-transfer note: the identical `probe sniff/inject/replay --freq --mod` commands
-later run against the `sdr` real backend (SoapySDR + the project's OOK/2-FSK demod/mod, the
-one genuinely low-level backend per ARCHITECTURE.md) or a `cc1101` backend. The pseudo-header
-and verb surface are unchanged; the real backend fills the same fields from actual RF. A
-"sniff -> replay a 433 MHz fob" workflow transfers directly to a real HackRF.
-
-## 6. Contract-evolution items touched
-
-- C1 (`ProbeError`) - used by `replay` DLT-mismatch refusal; no core verb is gated out here.
-- C2 (`Capabilities.shape`) - sub-GHz sets `shape="packet"`.
-- C4 (`replay` DLT-vs-session validation) - sub-GHz exercises it (must reject non-147 pcaps).
-- The sniff client-bound (rule 4) is the key fix this protocol must implement; it is
-  a CLI/backend behavior, not a contract change.
-- No new Backend method, no new wire message type: `sniff`/`inject`/`replay`/`op` already
-  cover everything; radio params travel in existing `meta`/args and the pseudo-header.
+| You would type | With probe |
+|---|---|
+| `rtl_power -f 433M:435M:10k` | `probe scan --band 433` |
+| `rtl_433 -f 433.92M` (record) | `probe sniff -w fob.pcap --freq 433.92M --mod ook -t 30` |
+| URH: replay a recorded signal | `probe replay -r fob.pcap` |
+| URH: auto-detect parameters | `probe subghz demod -r fob.pcap` |

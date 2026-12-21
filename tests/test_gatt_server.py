@@ -13,7 +13,7 @@ def test_enumerate_is_the_pinned_characteristic_table():
     chars = GattServer().enumerate()
     assert [(a.handle, a.props) for a in chars] == [
         (ble_attrs.H_FW_VERSION, "read"),
-        (ble_attrs.H_UNLOCK, "write"),
+        (ble_attrs.H_UNLOCK, "write-without-response,write"),
         (ble_attrs.H_SECRET, "read"),
     ]
     assert [a.uuid for a in chars] == [ble_attrs.uuid(0x0002), ble_attrs.uuid(0x0011),

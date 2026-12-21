@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,23 @@ class _PtyDevice:
             self._thread.join(timeout=0.5)
 
 
+def _set_env(saved: dict, values) -> None:
+    """Set each (name, value) in this process's environment, keeping in `saved` what it was the
+    first time (the launcher reads them while a side runs)."""
+    for name, value in values:
+        saved.setdefault(name, os.environ.get(name))
+        os.environ[name] = value
+
+
+def _restore_env(saved: dict) -> None:
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    saved.clear()
+
+
 class ConformanceRealSide:
     """The real side: a persistent serial-bridge daemon over a pty, with the Console device on the
     master, driven by `probe --backend serial --target <slave_path>`. `target` is the pty slave path
@@ -100,6 +118,7 @@ class ConformanceRealSide:
         self._proc: subprocess.Popen | None = None
         self._device: _PtyDevice | None = None
         self._runtime: str | None = None
+        self._saved_env: dict = {}
         self._info_path: str | None = None
         self.slave_path: str | None = None
 
@@ -122,8 +141,9 @@ class ConformanceRealSide:
         # Isolated rendezvous dir so this harness never collides with a real user daemon or a
         # parallel test. The client (in-process helpers) and the probe subprocesses both read it.
         self._runtime = tempfile.mkdtemp(prefix="espilon-probe-conf-")
-        os.environ["ESPILON_PROBE_RUNTIME"] = self._runtime
-        os.environ["ESPILON_PROBE_BRIDGE_IDLE"] = "30"
+        # Set for this process while the side runs, put back by stop().
+        _set_env(self._saved_env, (("ESPILON_PROBE_RUNTIME", self._runtime),
+                                   ("ESPILON_PROBE_BRIDGE_IDLE", "30")))
 
         master, slave = pty.openpty()
         self.slave_path = os.ttyname(slave)
@@ -185,6 +205,12 @@ class ConformanceRealSide:
                 os.unlink(self._info_path)
             except OSError:
                 pass
+        # The temporary rendezvous directory goes too (each run used to leave one in /tmp), and
+        # the environment is put back as it was.
+        if self._runtime:
+            shutil.rmtree(self._runtime, ignore_errors=True)
+            self._runtime = None
+        _restore_env(self._saved_env)
 
     def __enter__(self) -> "ConformanceRealSide":
         self.start()
@@ -214,6 +240,7 @@ class RealDeviceSide:
         self.reset_on_open = reset_on_open
         self._proc: subprocess.Popen | None = None
         self._runtime: str | None = None
+        self._saved_env: dict = {}
         self._info_path: str | None = None
 
     @property
@@ -229,8 +256,8 @@ class RealDeviceSide:
 
     def start(self) -> str:
         self._runtime = tempfile.mkdtemp(prefix="espilon-probe-real-")
-        os.environ["ESPILON_PROBE_RUNTIME"] = self._runtime
-        os.environ["ESPILON_PROBE_BRIDGE_IDLE"] = "60"
+        _set_env(self._saved_env, (("ESPILON_PROBE_RUNTIME", self._runtime),
+                                   ("ESPILON_PROBE_BRIDGE_IDLE", "60")))
         self._info_path = os.path.join(_runtime_dir(),
                                        f"{_target_key('serial', self.endpoint)}.json")
         cmd = [sys.executable, "-m", "espilon_probe.bridges",
@@ -273,6 +300,12 @@ class RealDeviceSide:
                 os.unlink(self._info_path)
             except OSError:
                 pass
+        # The temporary rendezvous directory goes too (each run used to leave one in /tmp), and
+        # the environment is put back as it was.
+        if self._runtime:
+            shutil.rmtree(self._runtime, ignore_errors=True)
+            self._runtime = None
+        _restore_env(self._saved_env)
 
     def __enter__(self) -> "RealDeviceSide":
         self.start()

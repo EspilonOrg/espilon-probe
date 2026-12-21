@@ -12,8 +12,13 @@ streams are identical (the fidelity thesis, now for console).
 import os
 import select
 import signal
+import socket
 import socketserver
-import termios
+import struct
+try:
+    import termios
+except ImportError:      # no termios off POSIX: every test here is marked
+    termios = None
 import threading
 import time
 
@@ -22,6 +27,12 @@ import pytest
 from espilon_probe.backends.virtual import VirtualBackend
 from espilon_probe.core import console, wire
 from espilon_probe.core.errors import ProbeError
+
+from _host import needs_pty
+
+# Every test here drives run_console on a pty (or its POSIX no-tty refusal); off POSIX the console
+# is refused before any of it (tests/test_platforms.py).
+pytestmark = needs_pty
 
 UART_CAPS = {"protocol": "uart", "channels": [], "verbs": ["scan", "uart"],
              "shape": "stream", "meta": {}}
@@ -32,7 +43,8 @@ class _Srv(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
-def _serve_console(echo=True, banner=b"", close_on_recv=False, host="127.0.0.1"):
+def _serve_console(echo=True, banner=b"", close_on_recv=False, host="127.0.0.1", chatty=False,
+                   reset_on_recv=False):
     """A minimal in-process duplex console bridge that RECORDS what the client forwarded.
 
     `echo`: echo the client's bytes back (an echoing device) or not (a silent device).
@@ -56,7 +68,11 @@ def _serve_console(echo=True, banner=b"", close_on_recv=False, host="127.0.0.1")
             sock = self.connection
             sock.setblocking(True)
             fifo = bytearray(banner)
+            n = 0
             while True:
+                if chatty:                      # a device that never pauses (a boot loop)
+                    fifo += b"I (%d) wifi: log line\r\n" % n
+                    n += 1
                 if fifo:
                     try:
                         sent = sock.send(bytes(fifo))
@@ -65,7 +81,7 @@ def _serve_console(echo=True, banner=b"", close_on_recv=False, host="127.0.0.1")
                     del fifo[:sent]
                     if fifo:
                         continue
-                rd, _, _ = select.select([sock], [], [], 0.02)
+                rd, _, _ = select.select([sock], [], [], 0.01 if chatty else 0.02)
                 if not rd:
                     continue
                 try:
@@ -78,6 +94,12 @@ def _serve_console(echo=True, banner=b"", close_on_recv=False, host="127.0.0.1")
                     state["received"] += chunk
                 if close_on_recv:
                     return                      # drop the connection: client sees remote close
+                if reset_on_recv:               # end it with a reset, nothing before it
+                    self.wfile.flush()
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                                    struct.pack("ii", 1, 0))
+                    socket.socket(fileno=sock.detach()).close()
+                    return
                 if echo:
                     fifo += chunk
 
@@ -87,16 +109,24 @@ def _serve_console(echo=True, banner=b"", close_on_recv=False, host="127.0.0.1")
 
 
 def _drive(*, script, echo=True, banner=b"", local_echo=False, eol="cr", replay_buffer=False,
-           escape=True, signal_after=None, close_on_recv=False, lead=0.3):
+           escape=True, signal_after=None, close_on_recv=False, lead=0.3, typed_before=b"",
+           stderr_to_stdout=False, chatty=False, reset_on_recv=False):
     """Run one console session in the MAIN thread; a driver thread writes `script` to the pty master.
 
     `escape`: end by writing Ctrl-] (clean detach). `signal_after`: instead send this signal to our
     own process after the tape (external-kill path). `close_on_recv`: the bridge drops the connection
-    on first bytes (remote-close path). Returns a dict of observables incl. termios_restored."""
-    srv, port, state = _serve_console(echo=echo, banner=banner, close_on_recv=close_on_recv)
+    on first bytes (remote-close path). `typed_before`: keys typed on the terminal before the
+    console starts (while probe connects). `stderr_to_stdout`: the console's own lines go into the
+    same pipe as the device output, so their order is observable. Returns a dict of observables
+    incl. termios_restored."""
+    srv, port, state = _serve_console(echo=echo, banner=banner, close_on_recv=close_on_recv,
+                                      chatty=chatty, reset_on_recv=reset_on_recv)
     master, slave = os.openpty()
     r_out, w_out = os.pipe()
     saved_before = termios.tcgetattr(slave)
+    if typed_before:
+        os.write(master, typed_before)
+    err = os.fdopen(os.dup(w_out), "w") if stderr_to_stdout else None
     backend = VirtualBackend(f"tcp://127.0.0.1:{port}")
     backend.open()
     channel = backend.stream_open("duplex")
@@ -116,6 +146,7 @@ def _drive(*, script, echo=True, banner=b"", local_echo=False, eol="cr", replay_
         if signal_after is not None:
             os.kill(os.getpid(), signal_after)
         elif escape:
+            state["escape_at"] = time.monotonic()
             os.write(master, bytes((console.ESCAPE,)))
 
     def watchdog():
@@ -140,10 +171,13 @@ def _drive(*, script, echo=True, banner=b"", local_echo=False, eol="cr", replay_
     try:
         code = console.run_console(channel, stdin_fd=slave, stdout_fd=w_out,
                                    local_echo=local_echo, eol=eol, replay_buffer=replay_buffer,
-                                   attach_banner="[probe] attached")
+                                   attach_banner="[probe] attached", stderr=err)
+        state["ended_at"] = time.monotonic()
     finally:
         done.set()                               # stop the driver/watchdog from any further write
         saved_after = termios.tcgetattr(slave)
+        if err is not None:
+            err.close()
         os.close(w_out)
         out = bytearray()
         while True:
@@ -162,8 +196,10 @@ def _drive(*, script, echo=True, banner=b"", local_echo=False, eol="cr", replay_
         srv.server_close()
         os.close(master)
         os.close(slave)
+    latency = (state["ended_at"] - state["escape_at"]
+               if "ended_at" in state and "escape_at" in state else None)
     return {"code": code, "stdout": bytes(out), "received": bytes(state["received"]),
-            "termios_restored": saved_before == saved_after}
+            "termios_restored": saved_before == saved_after, "detach_latency": latency}
 
 
 def test_stdin_is_forwarded_to_the_device():
@@ -235,6 +271,19 @@ def test_remote_close_exits_nonzero_and_restores_terminal():
     assert res["termios_restored"]
 
 
+def test_a_reset_connection_ends_the_session_as_a_remote_close():
+    """A bridge that lost its device resets the stream (wire-protocol.md section 6.3): the console
+    says `[probe] connection closed` and exits 1, whether the reset is read or met by a key sent
+    after it."""
+    res = _drive(script=[b"go", b"more", b"keys"], reset_on_recv=True, escape=False,
+                 stderr_to_stdout=True)
+    assert res["received"] == b"go"
+    assert res["code"] == 1
+    assert b"[probe] connection closed" in res["stdout"], res["stdout"]
+    assert b"detached" not in res["stdout"], res["stdout"]
+    assert res["termios_restored"]
+
+
 def test_terminal_restored_on_injected_sigterm():
     # The classic footgun: an external kill must not leave the tty in raw mode. The SIGTERM handler
     # exists solely to make the `finally` restore fire. Exit code is nonzero (not a clean detach).
@@ -256,3 +305,189 @@ def test_non_tty_stdin_is_refused_before_touching_the_channel():
     finally:
         os.close(r)
         os.close(w)
+
+
+# --- the attach: no key lost, a line that ends where a raw terminal needs it, before the replay ----
+
+def test_keys_typed_before_the_attach_reach_the_device():
+    """Keys typed while probe connects sit in the terminal's input queue. Setting raw mode with
+    TCSAFLUSH threw them away; the console now keeps them and forwards them first."""
+    res = _drive(script=[b"!"], typed_before=b"early", echo=False)
+    assert res["received"] == b"early!", res["received"]
+
+
+def test_the_attach_line_ends_with_crlf_on_a_terminal_only():
+    """In raw mode the terminal does not turn LF into CR LF: a bare LF left the next device line
+    starting under the end of `[probe] attached`. Into a file or a pipe, a plain LF."""
+    class Stream:
+        def __init__(self, tty):
+            self.tty, self.text = tty, ""
+
+        def isatty(self):
+            return self.tty
+
+        def write(self, text):
+            self.text += text
+    assert console._line_end(Stream(True)) == "\r\n"
+    assert console._line_end(Stream(False)) == "\n"
+    res = _drive(script=[b"q"], echo=False, stderr_to_stdout=True)
+    assert b"[probe] attached\n" in res["stdout"], res["stdout"]          # stderr is a pipe here
+
+
+def test_the_attach_line_comes_before_the_replayed_backlog():
+    res = _drive(script=[b"q"], banner=b"OLDBANNER", replay_buffer=True, echo=False,
+                 stderr_to_stdout=True)
+    out = res["stdout"]
+    assert out.index(b"[probe] attached") < out.index(b"OLDBANNER"), out
+
+
+def test_the_no_tty_refusal_points_to_uart_send_in_one_line():
+    assert "\n" not in console.NO_TTY_MESSAGE
+    assert "probe uart send" in console.NO_TTY_MESSAGE
+    assert "uart write" not in console.NO_TTY_MESSAGE and "uart read" not in console.NO_TTY_MESSAGE
+
+
+def test_a_device_that_never_pauses_does_not_hold_the_attach():
+    """A boot or panic loop sends a line every 10 ms, never one idle gap of quiet: the attach
+    clean-up used to loop forever with the terminal raw, Ctrl-] and Ctrl-C ignored. Now it is
+    bounded, and Ctrl-] typed during it detaches at once."""
+    t0 = time.monotonic()
+    res = _drive(script=[], chatty=True, lead=0.3)
+    assert res["code"] == 0 and time.monotonic() - t0 < 4, res
+    assert res["received"] == b""
+
+
+def test_ctrl_bracket_during_the_attach_clean_up_detaches_at_once():
+    """The keyboard is read DURING the clean-up, not after it: Ctrl-] typed while a flooding
+    device keeps the clean-up busy detaches within a poll, far under its 2 s time bound (a
+    console that read the keys only once the clean-up ended would pass a test on that bound)."""
+    from espilon_probe.core.backend import UART_READ_DRAIN_CAP
+    res = _drive(script=[], chatty=True, lead=0.3)
+    assert res["code"] == 0 and res["received"] == b"", res
+    assert res["detach_latency"] is not None
+    # Ctrl-] is written 0.5 s after the start, well inside the clean-up window.
+    assert res["detach_latency"] < min(0.5, UART_READ_DRAIN_CAP / 4), res["detach_latency"]
+
+
+class _Flood:
+    """A channel that always has bytes: `chunk`-sized receives of numbered lines, `total` bytes in
+    all, then end of stream. Its fd is a socket kept readable."""
+
+    def __init__(self, total, chunk):
+        import socket
+        self._a, self._b = socket.socketpair()
+        self._b.send(b"x")
+        data = b"".join(b"%010d\n" % i for i in range(total // 11 + 1))[:total]
+        self.chunks = [data[i:i + chunk] for i in range(0, len(data), chunk)]
+        self.data = data
+        self.taken = 0
+
+    def take_backlog(self):
+        return b""
+
+    def fileno(self):
+        return self._a.fileno()
+
+    def recv(self, n=65536):
+        if not self.chunks:
+            return b""
+        c = self.chunks.pop(0)
+        self.taken += len(c)
+        return c
+
+    def close(self):
+        self._a.close()
+        self._b.close()
+
+
+def _attach_clean_to_file(channel, replay, keys=None):
+    import tempfile
+    with tempfile.TemporaryFile() as f:
+        typed, detach = console._attach_clean(channel, f.fileno(), replay, keys)
+        f.seek(0)
+        return typed, detach, f.read()
+
+
+def test_the_attach_clean_up_stops_at_its_byte_bound_before_its_time_bound():
+    """A device sending faster than the clean-up can drop: it stops once it holds
+    ATTACH_CLEAN_MAX_BYTES (at most one receive more), whatever is still coming."""
+    cap = console.ATTACH_CLEAN_MAX_BYTES
+    ch = _Flood(total=4 * cap, chunk=100000)
+    try:
+        t0 = time.monotonic()
+        _, detach, _ = _attach_clean_to_file(ch, False)
+        assert time.monotonic() - t0 < 1.0
+        assert not detach
+        assert cap <= ch.taken < cap + 100000, ch.taken
+        assert ch.chunks                            # the rest is left for the live loop
+    finally:
+        ch.close()
+
+
+def test_replay_buffer_prints_every_byte_the_clean_up_took():
+    """The review's c2_cap: the receive that crossed the 1 MiB bound was cut at the bound, and its
+    tail was neither replayed nor shown live (51424 bytes in the repro)."""
+    ch = _Flood(total=3 * console.ATTACH_CLEAN_MAX_BYTES, chunk=100000)
+    try:
+        _, _, out = _attach_clean_to_file(ch, True)
+        assert len(out) == ch.taken                 # nothing taken off the line went missing
+        assert out == ch.data[:ch.taken]
+        assert len(out) > console.ATTACH_CLEAN_MAX_BYTES     # the crossing receive, whole
+    finally:
+        ch.close()
+
+
+def test_keys_typed_before_ctrl_bracket_in_the_clean_up_still_go_to_the_device():
+    ch = _Flood(total=4 * console.ATTACH_CLEAN_MAX_BYTES, chunk=1000)
+    calls = []
+
+    def keys():
+        calls.append(1)
+        return b"ab\x1dcd" if len(calls) == 3 else b""
+    try:
+        typed, detach, _ = _attach_clean_to_file(ch, False, keys)
+        assert detach and typed == b"ab" and len(calls) == 3
+    finally:
+        ch.close()
+
+
+def test_the_end_of_the_keyboard_during_the_clean_up_detaches():
+    ch = _Flood(total=4 * console.ATTACH_CLEAN_MAX_BYTES, chunk=1000)
+    try:
+        typed, detach, _ = _attach_clean_to_file(ch, False, lambda: None)
+        assert detach and typed == b""
+    finally:
+        ch.close()
+
+
+def test_after_the_bounded_attach_a_chatty_device_is_shown_live():
+    res = _drive(script=[b"x"], chatty=True, lead=2.6, echo=False)
+    assert res["received"] == b"x" and b"wifi: log line" in res["stdout"]
+
+
+def test_enter_typed_while_connecting_follows_eol():
+    """Typed in the terminal's cooked mode, Enter became LF; it goes to the device as Enter does in
+    the console, through --eol, not as a raw LF."""
+    assert _drive(script=[b"!"], typed_before=b"reboot\r", echo=False,
+                  eol="crlf")["received"] == b"reboot\r\n!"
+    assert _drive(script=[b"!"], typed_before=b"reboot\r", echo=False,
+                  eol="cr")["received"] == b"reboot\r!"
+
+
+def test_ctrl_bracket_typed_while_connecting_detaches():
+    res = _drive(script=[], typed_before=b"ab\x1d", echo=False, escape=False)
+    assert res["code"] == 0 and res["received"] == b"ab"
+
+
+def test_shell_type_ahead_is_dropped_before_connecting():
+    master, slave = os.openpty()
+    try:
+        os.write(master, b"reboot\r")
+        console.drop_type_ahead(slave)
+        import tty
+        tty.setraw(slave, termios.TCSANOW)
+        r, _, _ = select.select([slave], [], [], 0.2)
+        assert not r
+    finally:
+        os.close(master)
+        os.close(slave)

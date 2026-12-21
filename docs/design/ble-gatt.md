@@ -166,7 +166,7 @@ model and the reference peripheral firmware read from:
 | (svc) | Primary Service "Device Info" | `...-0001` | - | the banner-analogue service |
 | val   | char `fw_version` | `...-0002` | **Read** | fixed `b"pilot-1"` (non-secret). A WRITE -> ATT **0x03** Write Not Permitted (static) |
 | (svc) | Primary Service "Lock" | `...-0010` | - | the gated service |
-| val   | char `unlock` | `...-0011` | **Write** | correct key -> `unlocked=True`; wrong key -> no state change. A READ -> ATT **0x02** Read Not Permitted (static) |
+| val   | char `unlock` | `...-0011` | **Write, Write Without Response** | correct key -> `unlocked=True`; wrong key -> no state change. A READ -> ATT **0x02** Read Not Permitted (static). Both write kinds are declared because BlueZ refuses an ATT Write Command (`gatt write --no-response`) to a characteristic that does not declare it; `gatt enum` renders `write-without-response,write` |
 | val   | char `secret` | `...-0012` | **Read** | `unlocked` -> the staged value; else the LOCKED sentinel `b"\x00\x00\x00\x00"` |
 
 - **The gate is a value-change, not an auth error - deliberately, because the pilot excludes SMP.**
@@ -183,6 +183,11 @@ model and the reference peripheral firmware read from:
 - **Wrong-key write does NOT unlock and does NOT error** (the ATT Write Response still succeeds; the
   app no-ops), so a subsequent correct-key write still unlocks - the "retry with the right key" path,
   the exact shape of `UdsEcu`'s invalid-key branch, proven over two terminations.
+- **Known divergence, out of the conformance tape (1.1):** the virtual model ignores the write kind
+  (`response`). An ATT Write Command to `fw_version` returns ATT **0x03** on the virtual leg, while
+  BlueZ refuses it locally on real silicon (the characteristic does not declare
+  write-without-response). The 1.1 follow-up: the virtual medium refuses `response=false` on a
+  characteristic that does not declare it.
 
 ### 3.2 Single-characteristic scope ONLY (decided, justified - the GATT analogue of CAN's SF-only)
 
@@ -254,12 +259,12 @@ verbatim - the enum table lines, the read value, the write ack, and the ATT erro
 |---|---|---|
 | `conformance/gatt_server.py` | `console.py` / `uds_ecu.py` | the minimal `GattServer` (enumerate/read/write + unlock state), flag-free |
 | `conformance/ble_attrs.py` | `can_isotp.py` | the ONE shared attribute-table spec (handles/uuids/props) both terminations use |
-| `conformance/virtual_ble_bridge.py` | `virtual_bridge.py` / `virtual_can_bridge.py` | `GattOpMedium` (adapts `GattServer` to the op-medium surface) + `VirtualBleBridge` (serves it via `BridgeServer._serve_op`) |
-| `conformance/hci_adapter.py` | `pty_adapter.py` / `vcan_adapter.py` | `HciRealSide`: brings up the `hci` probe-bridge on the host BLE adapter connected to the advertising reference peripheral; guards on adapter+bleak+peripheral |
-| `conformance/run_ble.py` | `run.py` / `run_can.py` | same-tape-two-bridges driver + `--virtual-only`; op-result comparator (reuse `runner.normalize`) |
-| `conformance/tapes/ble_gatt_smoke.json` | `tapes/uart_smoke.json` | the gatt op tape (section 4.5) |
-| `conformance/hardware/gatt-server-fw/` | `hardware/uart-console-fw/` | the the peripheral firmware GATT-server firmware + README (NET-NEW; see section 8) |
-| `tests/test_conformance_ble.py` | `tests/test_conformance_uart.py` | pytest wrapper: virtual-only always runs; the real diff `skipif` no hci/bleak/reference peripheral |
+| `conformance/virtual_gatt_bridge.py` | `virtual_bridge.py` / `virtual_can_bridge.py` | `GattOpMedium` (adapts `GattServer` to the op-medium surface) + `VirtualGattBridge` (serves it via `BridgeServer._serve_op`) |
+| `conformance/hci_adapter.py` | `pty_adapter.py` / `vcan_adapter.py` | `HciRealSide`: brings up the `hci` probe-bridge on the host BLE adapter for the advertising reference peripheral, on a fresh link; `find_reference_peripherals` identifies it by name AND manufacturer data |
+| `conformance/run_gatt.py` | `run.py` / `run_can.py` | same-tape-two-bridges driver + `--virtual-only` + `--real-target`; the uuid-keyed real-leg comparator (section 4.4) |
+| `conformance/tapes/gatt_smoke.json` | `tapes/uart_smoke.json` | the gatt op tape (section 4.5) |
+| `conformance/hardware/gatt-peripheral-esp32/` | `hardware/uart-console-esp32/` | the reference peripheral firmware (NimBLE, one source for esp32 and esp32c6) + README |
+| `tests/test_conformance_gatt.py`, `tests/test_conformance_gatt_real.py`, `tests/test_gatt_server.py`, `tests/test_gatt_firmware_port.py` | `tests/test_conformance_uart.py` | virtual leg; the real leg against a simulated silicon layout (pass + every fault fails); the model; the firmware source held to the model |
 
 There is **no `ble_responder.py`** twin of `uds_responder.py`. For CAN the model runs as a separate
 process on vcan; for BLE **the model IS the reference peripheral firmware** - the peripheral is the responder. That
@@ -303,7 +308,7 @@ socket. **This is more load-bearing for BLE than for CAN/serial - flag it promin
 
 ### 4.4 The comparator (reuse the UART stdout+exit normalizer)
 
-`run_ble` plays the SAME argv tape against the virtual bridge and the real side and diffs the
+`run_gatt` plays the SAME argv tape against the virtual bridge and the real side and diffs the
 per-step `(stdout, exit_code)` via `runner.normalize`/`diff_runs` - the enum lines, the read value,
 the write result, and the ATT-error rendering. Nothing wall-clock is in a GATT op result, so
 normalize is near-identity, same as UART. In scope: every enum `(handle, uuid, props)` row, every
@@ -312,10 +317,15 @@ BD_ADDR and RSSI (`00` section 4); optionally the adopted GAP 0x1800 / GATT 0x18
 services in `enum` (stack-assigned, not the skill - compare only the two vendor services
 attribute-for-attribute). Keep the UART harness's `expect`-content check (each step's declared value
 must be PRESENT on both sides) so a "both sides rendered nothing identically" regression cannot pass
-green. The default enum comparison is handle-exact (section 3.4); `--key-by-uuid` normalizes handles
-out as the documented fallback.
+green. The intended enum comparison is handle-exact (section 3.4), with a uuid-keyed fallback. **As
+shipped, the real leg is uuid-keyed** until the silicon layout is recorded: a discovery `gatt enum`
+gives the real handle of each table uuid (exactly one each, or the run fails), the tape's handles are
+translated through `ble_attrs`, the enum step is compared as `{uuid: props}` (SIG-base boilerplate
+rows set aside, any other extra row fails), every other step exactly, and the real layout is printed
+for record-then-encode. bleak over BlueZ reports characteristic DECLARATION handles, so the recorded
+numbers will not be the value handles of the pilot table.
 
-### 4.5 The tape (`ble_gatt_smoke.json`, argv-only)
+### 4.5 The tape (`gatt_smoke.json`, argv-only)
 
 ```
 gatt enum                         -> the pinned attribute table (both sides)
@@ -336,20 +346,21 @@ the fixed UDS seed - not normalized out). `expect` pins each rendered value / er
 ### 4.6 Make targets + the honest CI asymmetry vs CAN
 
 ```
-conformance-ble:                # CI GATE: virtual-only self-consistency. No hci/bleak/BlueZ/hardware.
-	$(PYTHON) -m conformance.run_ble --virtual-only conformance/tapes/ble_gatt_smoke.json
+conformance-gatt:               # CI GATE: virtual-only self-consistency. No hci/bleak/BlueZ/hardware.
+	$(PYTHON) -m conformance.run_gatt --virtual-only conformance/tapes/gatt_smoke.json
 
-conformance-ble-real:           # the SPOT-CHECK: virtual == host-adapter/peripheral. Needs [hci] + reflashed reference peripheral.
-	$(PYTHON) -m conformance.run_ble conformance/tapes/ble_gatt_smoke.json
+conformance-gatt-real:          # the SPOT-CHECK: virtual == host-adapter/peripheral. Needs [hci] + the flashed reference peripheral.
+	$(PYTHON) -m conformance.run_gatt $(if $(TARGET),--real-target $(TARGET),) conformance/tapes/gatt_smoke.json
 
-conformance: conformance-uart conformance-can conformance-ble
+conformance: conformance-uart conformance-can conformance-gatt
 ```
 
-- `conformance-ble` (virtual-only) is the CI gate: it proves `_serve_op` + `GattServer` end-to-end
+- `conformance-gatt` (virtual-only) is the CI gate: it proves `_serve_op` + `GattServer` end-to-end
   over the shipped client, needs nothing but stdlib, runs anywhere. This is the *virtual-self-
   consistent* bar (`00` section 3, `ble.md`).
-- `conformance-ble-real` first probes prerequisites via `_has_hci()` (a BlueZ adapter present AND
-  `import bleak` succeeds) AND `_peripheral_present()` (the pilot peripheral advertising / reachable). If
+- `conformance-gatt-real` first probes prerequisites via `_has_hci()` (a BlueZ adapter present AND
+  `import bleak` succeeds) AND a presence scan (`_esp32_present()`: the reference peripheral advertising
+  its name AND manufacturer data; two at once is exit 2, `TARGET` names one). If
   any is absent it prints the setup hint and exits **77** (automake skip), never fails - the same
   clean-skip contract as `conformance-can` on a missing `vcan0`. It is NOT in the default
   `conformance` aggregate, because it needs the reflashed board and the `[hci]` extra.
@@ -428,7 +439,7 @@ reference peripheral, so it runs anywhere.**
 - `pip install espilon-probe` - dependency-free, unchanged (`dependencies = []`). The client core,
   the virtual bridge, `GattServer`, and `_serve_op` are pure stdlib.
 - `pip install espilon-probe[hci]` - adds bleak (which pulls `dbus-fast` on Linux). Required ONLY for
-  the real leg (`conformance-ble-real`, real hardware). bleak is imported inside `hci.py`, never by
+  the real leg (`conformance-gatt-real`, real hardware). bleak is imported inside `hci.py`, never by
   `espilon_probe.cli`/`core`/`protocols` (the client core) and never by the virtual bridge - so the
   stdlib-only core invariant holds and a user who never touches BLE hardware never installs it.
 - **Virtual leg needs no BlueZ at all** - the pilot's virtual side (the CI gate) runs on any box,
@@ -455,8 +466,8 @@ reference peripheral, so it runs anywhere.**
 | `bridges/server.py::_serve_op` + `medium.op` surface | **net-new, small** (~20 lines; reused later by SPI/JTAG) | S |
 | `conformance/gatt_server.py` + `ble_attrs.py` (virtual model) | **net-new** (the virtual-self-consistent payoff, CI-provable immediately) | M |
 | `bridges/media/hci.py` (real medium over bleak) | **net-new** (async loop + persistent connection + ATT-error map: the real integration) | **L** |
-| `conformance/hardware/gatt-server-fw/` firmware | **net-new** (the peripheral firmware GATT attribute table; the board runs UART console fw today) | M |
-| `conformance/{virtual_ble_bridge,hci_adapter,run_ble}.py` + tape + test + Make | **net-new** (the harness twins; comparator reuses `runner.normalize`) | M |
+| `conformance/hardware/gatt-peripheral-esp32/` firmware | **net-new** (the reference peripheral, NimBLE, esp32 and esp32c6) | M |
+| `conformance/{virtual_gatt_bridge,hci_adapter,run_gatt}.py` + tape + test + Make | **net-new** (the harness twins; comparator reuses `runner.normalize`) | M |
 | content-side `GattServer` (author API, real secret staging, SMP) - **SEPARATE follow-up, NOT this pilot** | net-new | M (+ L for SMP), tracked in `ble.md` |
 
 The honest headline (section 0.2): the serve path and the wire are cheap; **the two media are the

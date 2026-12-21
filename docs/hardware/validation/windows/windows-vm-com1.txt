@@ -1,0 +1,194 @@
+probe 1.0.0 on Windows: COM1 of a Windows Server 2022 virtual machine, wired to a simulated board
+=================================================================================================
+
+Run on 2026-12-21. Host: Windows Server 2022 (10.0.20348) under QEMU/KVM, Python 3.12.10. The
+guest's COM1 (an emulated 16550) is connected to a socket on the host where a small board simulator
+answers: a boot banner, an echoing `board> ` prompt, and the commands help, status, led on|off,
+reboot. probe: the wheel and the sdist built from commit 5cc90b0 of probe-dev/1.0-rc1 (version
+1.0.0), copied in and checked against their sha256 (section 0), the wheel installed in a fresh
+venv. Each command was run by a Python driver from PowerShell: rc is the exit status, the time the
+wall clock, the text stdout then (after "| ERR:") stderr, carriage returns removed.
+
+0. The files, checked on the virtual machine
+--------------------------------------------
+PS> Get-Content SHA256SUMS
+4fe3ce07a2d6d694164c040b115c18bda59c046aa323b17d09109b2dd42fcb0b  espilon_probe-1.0.0-py3-none-any.whl
+db2eee6456064bbbfebc81bae41fe15efc0c5372548a35a70a7cc0ebd7a7ed56  espilon_probe-1.0.0.tar.gz
+PS> foreach ($f in "espilon_probe-1.0.0-py3-none-any.whl", "espilon_probe-1.0.0.tar.gz") {
+>>   (Get-FileHash -Algorithm SHA256 $f).Hash.ToLower() + "  " + $f }
+4fe3ce07a2d6d694164c040b115c18bda59c046aa323b17d09109b2dd42fcb0b  espilon_probe-1.0.0-py3-none-any.whl
+db2eee6456064bbbfebc81bae41fe15efc0c5372548a35a70a7cc0ebd7a7ed56  espilon_probe-1.0.0.tar.gz
+PS> probe --version          # in the fresh venv, the wheel above installed
+espilon-probe 1.0.0 (wire protocol 1)
+
+1. W01 to W11: COM1, the refusals, a bridge killed during a read, probe demo, a tcp:// session
+---------------------------------------------------------------------------------------------
+host: Windows-2022Server-10.0.20348-SP0 python 3.12.10
+probe: the wheel built from commit 5cc90b0, installed in a fresh venv: C:\Users\Administrator\v100venv\Scripts\probe.EXE
+== W01 to W06, W08: COM1
+$ probe --version
+  rc=0 (0.2s) espilon-probe 1.0.0 (wire protocol 1)
+$ probe --backend serial --target COM1 release
+  rc=0 (0.2s) no serial bridge running for COM1
+$ probe --backend serial --target COM1 info
+  rc=0 (0.8s) backend: serial   protocol: uart   shape: stream   verbs: scan,uart   server: probe-bridge/1.0.0
+meta: port=COM1   baud=115200   rx_dropped=0   rx_buf_max=1048576
+$ probe --backend serial --target COM1 uart send help -t 1
+  rc=0 (0.8s) help
+commands:
+  help        this list
+  status      board status
+  led <on|off> switch the LED
+  reboot      print the boot banner again
+board>
+$ probe --backend serial --target COM1 uart send status -t 1
+  rc=0 (0.9s) status
+sim board rev A
+  line   uart 115200 8N1
+  uptime 2139s
+  led    on
+board>
+$ probe --backend serial --target COM1 --baud 74880 info
+  rc=1 (0.9s)  | ERR: probe: COM1 refuses 74880 baud 8N1: the port refused the setting (error 87)
+$ probe --backend serial --target COM1 info
+  rc=0 (0.5s) backend: serial   protocol: uart   shape: stream   verbs: scan,uart   server: probe-bridge/1.0.0
+meta: port=COM1   baud=115200   rx_dropped=0   rx_buf_max=1048576
+$ probe --backend serial --target COM1 --baud 9600 uart send 'led on' -t 1
+  rc=0 (1.0s) led on
+led on
+board>
+-- while a uart read -t 20 holds the bridge:
+$ probe --backend serial --target COM1 release
+  rc=1 (3.3s)  | ERR: probe: the serial bridge for 'COM1' (pid 948) is busy: another probe command is using it (it serves one at a time); end that command, then run `probe release` again
+== W11: the bridge killed during that read (any end the client did not make is a cut)
+  killed bridge pid 948
+  read: rc=1 stdout='' stderr='probe: the connection closed after 7.9s, before the read was over: the bridge or the target went away (stopped or killed, its device unplugged, replaced by another bridge on the device, or the network or a tunnel dropped)'
+-- after it ended:
+$ probe --backend serial --target COM1 release
+  rc=0 (0.3s) no serial bridge running for COM1
+$ probe --backend serial --target COM1 release
+  rc=0 (0.2s) no serial bridge running for COM1
+$ probe --backend serial --target PhysicalDrive0 info
+  rc=2 (0.2s)  | ERR: probe: on Windows a serial target is a port name (COM3, \\.\COM10), not 'PhysicalDrive0'
+$ probe --backend serial --target \\.\PhysicalDrive0 info
+  rc=2 (0.2s)  | ERR: probe: on Windows a serial target is a port name (COM3, \\.\COM10), not '\\.\PhysicalDrive0'
+$ probe --backend socketcan --target can0 info
+  rc=1 (0.2s)  | ERR: probe: backend 'socketcan' needs Linux (SocketCAN, the kernel's CAN stack), not available on Windows; use a lab or a probe-bridge on another host: probe --target tcp://BRIDGE_HOST:PORT ...
+-- a network address under --backend serial, an empty or blank --target:
+$ probe --backend serial --target tcp://127.0.0.1:5555 info
+  rc=2 (0.2s)  | ERR: probe: 'tcp://127.0.0.1:5555' is a network address, not a serial device: drop --backend serial (a tcp:// target needs no backend)
+$ probe --backend serial --target 127.0.0.1:5555 info
+  rc=2 (0.3s)  | ERR: probe: '127.0.0.1:5555' looks like a network address (HOST:PORT), not a serial device: drop --backend serial and write it --target tcp://127.0.0.1:5555 (a file of that name here: --target ./127.0.0.1:5555)
+$ probe --backend serial --target '127.0.0.1:5555 ' info
+  rc=2 (0.3s)  | ERR: probe: '127.0.0.1:5555 ' looks like a network address (HOST:PORT), not a serial device: drop --backend serial and write it --target tcp://127.0.0.1:5555 (a file of that name here: --target ./127.0.0.1:5555 )
+$ probe --backend serial --target [::1]:5555 info
+  rc=2 (0.2s)  | ERR: probe: '[::1]:5555' looks like a network address (HOST:PORT), not a serial device: drop --backend serial and write it --target tcp://[::1]:5555 (a file of that name here: --target ./[::1]:5555)
+$ probe --backend serial --target '' info
+  rc=2 (0.2s)  | ERR: probe: --target is empty: name the device or the address it should reach (--target /dev/ttyUSB0, --target COM3, --target tcp://HOST:PORT), or leave --target out
+$ probe --backend serial --target ' ' info
+  rc=2 (0.2s)  | ERR: probe: --target is empty: name the device or the address it should reach (--target /dev/ttyUSB0, --target COM3, --target tcp://HOST:PORT), or leave --target out
+$ probe --target '' info
+  rc=2 (0.2s)  | ERR: probe: --target is empty: name the device or the address it should reach (--target /dev/ttyUSB0, --target COM3, --target tcp://HOST:PORT), or leave --target out
+$ probe --backend serial --target pi@raspberrypi info
+  rc=2 (0.2s)  | ERR: probe: 'pi@raspberrypi' looks like an ssh address (USER@HOST), not a serial device: probe reaches a bridge as --target tcp://HOST:PORT, with no user (a file of that name here: --target ./pi@raspberrypi)
+$ probe --backend serial --target [fe80::1%]:5555 info
+  rc=2 (0.2s)  | ERR: probe: '[fe80::1%]:5555' looks like a network address (HOST:PORT), not a serial device: drop --backend serial and write it --target tcp://[fe80::1%]:5555 (a file of that name here: --target ./[fe80::1%]:5555)
+$ probe --backend serial --target user@host:/dev/ttyUSB0 info
+  rc=2 (0.2s)  | ERR: probe: 'user@host:/dev/ttyUSB0' looks like an ssh address (USER@HOST:PATH), not a serial device: probe reaches a bridge as --target tcp://HOST:PORT, with no user (a file of that name here: --target ./user@host:/dev/ttyUSB0)
+-- a blank ESP_PROBE, as a blank --target:
+$ probe info
+  rc=2 (0.2s)  | ERR: probe: the target is empty ($ESP_PROBE is blank): set ESP_PROBE=tcp://host:port or pass --target tcp://host:port
+== W09: probe demo
+$ probe demo
+  rc=0 (0.3s) probe demo - a zero-setup tour against a bundled toy target (no hardware needed).
+Spun up the toy 'demo-door-lock' BLE peripheral on 127.0.0.1:58817.
+
+$ probe info
+backend: virtual   protocol: ble   shape: transaction   verbs: scan,gatt
+
+$ probe scan
+demo-door-lock  00:DE:00:00:00:01  -40
+
+$ probe gatt enum
+0x0001  demo-0001-model  R
+0x0002  demo-0002-key  W
+0x0003  demo-0003-door  R
+
+Read the door:
+$ probe gatt read 0x0003
+locked
+Turn the key:
+$ probe gatt write 0x0002 01
+ok
+Read the door again:
+$ probe gatt read 0x0003
+open
+
+That was the shipped client driving a simulated target. The SAME commands drive real
+hardware - only the backend changes (ADDRESS is the peripheral's, from
+`probe --backend hci scan`):
+
+  probe --backend hci --target ADDRESS gatt read 0x0003
+  probe --backend hci --target ADDRESS gatt write 0x0002 01
+
+Next: `probe --help`, or point ESP_PROBE at a virtual target and go.
+== W10: a tcp:// session against the toy target the package ships
+toy target: PROBE_BRIDGE_LISTENING 41000
+$ probe info
+  rc=0 (0.2s) backend: virtual   protocol: ble   shape: transaction   verbs: scan,gatt   server: probe-bridge/1.0.0
+meta: peripheral=demo-door-lock
+$ probe scan
+  rc=0 (0.2s) name            addr               rssi
+demo-door-lock  00:DE:00:00:00:01  -40
+$ probe gatt enum
+  rc=0 (0.2s) 0x0001  demo-0001-model  R
+0x0002  demo-0002-key  W
+0x0003  demo-0003-door  R
+$ probe gatt read 0x0003
+  rc=0 (0.2s) locked
+$ probe gatt write 0x0002 01
+  rc=0 (0.2s) ok
+$ probe gatt read 0x0003
+  rc=0 (0.2s) open
+$ probe --target tcp://127.0.0.1:41000 info
+  rc=1 (2.3s)  | ERR: probe: cannot connect: [WinError 10061] No connection could be made because the target machine actively refused it
+
+The 16550 that QEMU emulates takes the standard rates only: 74880 is refused with Windows error 87,
+in one line, before any byte is sent, and the line keeps its rate (the next `info` answers at
+115200). Under --backend serial a tcp:// address and an empty --target are usage errors (exit 2)
+since 1.0.0rc3, a HOST:PORT without its scheme and a blank --target since 1.0.0rc4, a HOST:PORT
+followed by a space and one with an IPv6 address since 1.0.0rc5, an ssh address with no port
+and an IPv6 address with an empty zone id since 1.0.0rc7, the scp form of a remote device
+(user@host:/dev/ttyUSB0) since 1.0.0rc8; a blank ESP_PROBE is a usage error like a blank --target
+since 1.0.0rc7. W11 (new in 1.0.0rc6): the bridge
+that the `uart read -t 20` was using is killed (TerminateProcess, no clean-up) while the read waits;
+the read says the connection closed and exits 1, instead of waiting out its 20 s. The last command
+runs after the toy target stopped: nothing listens on 127.0.0.1:41000.
+
+2. W07: uart console on the Windows console (an ssh session with a console attached); keys typed:
+   help, Enter, led on, Enter, Ctrl-C, status, Enter, Ctrl-]
+-------------------------------------------------------------------------------------------------
+[probe] attached to COM1 (uart) - escape: Ctrl-]
+help
+commands:
+  help        this list
+  status      board status
+  led <on|off> switch the LED
+  reboot      print the boot banner again
+board> led on
+led on
+board> status
+unknown command: status (try help)
+board> [probe] detached
+rc=0
+released the serial bridge for COM1
+
+Ctrl-C went to the board as the byte 0x03, not to the console: the simulator logged it, and read
+the next line, 0x03 then `status`, as a command it does not know. Ctrl-] detached with exit status
+0; `probe release` then freed COM1.
+
+3. W08: the test suite of the 5cc90b0 sdist on the same virtual machine
+----------------------------------------------------------------------
+python -m pytest tests -q: 2334 passed, 321 skipped in 552.72 s, exit 0. Every skip names what
+the host lacks (a POSIX pty, a POSIX uid, SocketCAN, POSIX signals to a child, /proc/net/tcp, a C
+compiler, systemd-analyze, mkdocs, bash).

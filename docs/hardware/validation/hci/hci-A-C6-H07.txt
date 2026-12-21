@@ -1,0 +1,116 @@
+Script started on 2026-12-19 22:29:08+01:00 [COMMAND="p6/hci/runbook-A-C6-H07.sh" <not executed on terminal>]
+
+### H07pre état du lien et annonce
+$ lien
+Device [masked] not available
+rc=0 t=0.07
+$ annonce
+[filtre: 2 ligne(s) d'autres appareils masquee(s)]
+1
+rc=0 t=6.46
+
+### H07btmon témoin btmon par pkexec
+
+>>>>>>>>>> PRÉSIDENT : Une fenêtre de mot de passe va s'ouvrir (pkexec, btmon). Tapez votre mot de passe, rien d'autre. <<<<<<<<<<
+
+btmon ecrit dans hci-A-H07.btsnoop
+
+>>>>>>>>>> PRÉSIDENT : Merci. Plus rien à faire pour H07, le reste est automatique. <<<<<<<<<<
+
+
+### H07 lien neuf ; write --no-response ; lecture ; write avec réponse ; lecture
+$ stop_d hci probe-gatt
+# aucun daemon hci 'probe-gatt'
+rc=0 t=0.02
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+00000000
+rc=0 t=2.04
+$ probe --backend hci --target probe-gatt gatt write --no-response 0x0012 01020304
+ok
+rc=0 t=0.12
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+pilot-secret
+rc=0 t=0.19
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=1120892 (PID exact du rendez-vous)
+pid 1120892 retire
+rc=0 t=2.84
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+00000000
+rc=0 t=1.34
+$ probe --backend hci --target probe-gatt gatt write 0x0012 01020304
+ok
+rc=0 t=0.19
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+pilot-secret
+rc=0 t=0.20
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=1121165 (PID exact du rendez-vous)
+pid 1121165 retire
+rc=0 t=2.19
+
+### H07stop arrêt de btmon
+pkexec rc=0
+btmon arrete, 6494 octets
+
+### H07temoin extrait ATT du lien vers la cible (btmon -r, filtré)
+$ btmon -P -c never -C 200 -r p6/hci/hci-A-H07.btsnoop | awk -v cible=[masked] -f p6/hci/extrait-att.awk | tee p6/hci/hci-A-H07-att.txt
+< ACL Data TX: Handle 3585 flags 0x00 dlen 8                                                                                                                                        #59 [hci0] 2.588080
+      ATT: Write Request (0x12) len 3
+        Handle: 0x000d
+          Data: 05
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                        #61 [hci0] 2.667894
+      ATT: Write Response (0x13) len 0
+< ACL Data TX: Handle 3585 flags 0x00 dlen 9                                                                                                                                        #62 [hci0] 2.668270
+      ATT: Write Request (0x12) len 4
+        Handle: 0x0009
+          Data: 0200
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                        #64 [hci0] 2.757903
+      ATT: Write Response (0x13) len 0
+< ACL Data TX: Handle 3585 flags 0x00 dlen 11                                                                                                                                       #74 [hci0] 3.202661
+      ATT: Write Command (0x52) len 6
+        Handle: 0x0013
+          Data: 01020304
+< ACL Data TX: Handle 3585 flags 0x00 dlen 8                                                                                                                                       #128 [hci0] 7.320377
+      ATT: Write Request (0x12) len 3
+        Handle: 0x000d
+          Data: 05
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                       #130 [hci0] 7.392879
+      ATT: Write Response (0x13) len 0
+< ACL Data TX: Handle 3585 flags 0x00 dlen 9                                                                                                                                       #131 [hci0] 7.393217
+      ATT: Write Request (0x12) len 4
+        Handle: 0x0009
+          Data: 0200
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                       #133 [hci0] 7.482907
+      ATT: Write Response (0x13) len 0
+< ACL Data TX: Handle 3585 flags 0x00 dlen 11                                                                                                                                      #137 [hci0] 7.673286
+      ATT: Write Request (0x12) len 6
+        Handle: 0x0013
+          Data: 01020304
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                       #139 [hci0] 7.752893
+      ATT: Write Response (0x13) len 0
+rc=0 t=0.02
+$ grep -c 'Write Command (0x52)' p6/hci/hci-A-H07-att.txt; grep -c 'Write Request (0x12)' p6/hci/hci-A-H07-att.txt
+1
+5
+rc=0 t=0.01
+# le .btsnoop brut contient aussi les annonces d'autres appareils : il est retiré, seul l'extrait reste
+$ rm -f -- p6/hci/hci-A-H07.btsnoop; ls -l p6/hci/hci-A-H07.btsnoop 2>&1
+ls: cannot access 'p6/hci/hci-A-H07.btsnoop': No such file or directory
+rc=2 t=0.01
+
+### H07fin état du lien et annonce
+$ lien
+	Paired: no
+	Connected: no
+rc=0 t=0.08
+$ annonce
+[filtre: 6 ligne(s) d'autres appareils masquee(s)]
+1
+rc=0 t=6.18
+$ stop_d hci any
+# arrêt du daemon hci 'any' pid=1119521 (PID exact du rendez-vous)
+pid 1119521 retire
+rc=0 t=0.16
+
+Script done on 2026-12-19 22:29:48+01:00 [COMMAND_EXIT_CODE="0"]

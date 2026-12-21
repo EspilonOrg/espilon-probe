@@ -1,0 +1,217 @@
+Script started on 2026-12-19 15:02:45+01:00 [COMMAND="./runbook-A-M4.sh" <not executed on terminal>]
+
+### S00 état initial
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.00
+$ ls run/espilon-probe/ 2>/dev/null; true
+rc=0 t=0.00
+
+### S01 info
+$ probe --backend serial --target /dev/serial/by-id/[masked] info
+backend: serial   protocol: uart   shape: stream   channels:    verbs: scan,uart   server: probe-bridge/0.1.0
+rc=0 t=0.16
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.01
+
+### S11 port absent
+$ probe --backend serial --target /dev/serial/by-id/absent uart read
+probe: cannot connect: loopback serial bridge for '/dev/serial/by-id/absent' exited before announcing (code 1): probe-bridge: cannot open serial endpoint '/dev/serial/by-id/absent': [Errno 2] No such file or directory: '/dev/serial/by-id/absent'
+rc=1 t=0.16
+
+### S-BANNER lecture du tampon à la première ouverture (OBS)
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 | od -c | head -8
+0000000
+rc=0 t=1.13
+
+### S04 send --no-read puis read (persistance du tampon entre deux processus)
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send xyz --no-read > S04-send.out
+rc=0 t=0.09
+$ wc -c < S04-send.out
+0
+rc=0 t=0.00
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S04.out
+rc=0 t=0.23
+$ od -c S04.out
+0000000   x   y   z  \r  \n   u   n   k   n   o   w   n       c   o   m
+0000020   m   a   n   d   :       x   y   z  \r  \n   b   o   o   t   >
+0000040    
+0000041
+rc=0 t=0.00
+
+### S05 write puis read
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write hello
+wrote 5 byte(s)
+rc=0 t=0.15
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 | od -c
+0000000   h   e   l   l   o
+0000005
+rc=0 t=0.23
+# remise à zéro du tampon de ligne du firmware (CR seul)
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write $'\r'
+wrote 1 byte(s)
+rc=0 t=0.10
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 | od -c
+0000000  \r  \n   u   n   k   n   o   w   n       c   o   m   m   a   n
+0000020   d   :       h   e   l   l   o  \r  \n   b   o   o   t   >    
+0000040
+rc=0 t=0.28
+
+### S08 ligne de 4096 caractères, aucun octet perdu
+$ wc -c S08-in.txt; sha256sum S08-in.txt
+4096 S08-in.txt
+85ecfc8853a01f2f02d60e3e5c424f228f17d838103c55a64dfaefc9a5d8d821  S08-in.txt
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08-in.txt)"
+wrote 4096 byte(s)
+rc=0 t=0.11
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08.out
+rc=0 t=0.23
+$ wc -c S08.out; sha256sum S08.out
+3008 S08.out
+d3631d162ddba54b55dc4d5048bee374e478b80cad15d6bacbeb65152a5035ba  S08.out
+rc=0 t=0.00
+$ cmp S08-in.txt S08.out && echo IDENTIQUE
+S08-in.txt S08.out differ: char 1985, line 1
+rc=1 t=0.01
+# remise à zéro (CR) : le firmware répond unknown command sur 2048 octets (LINE_MAX)
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write $'\r'
+wrote 1 byte(s)
+rc=0 t=0.11
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 | wc -c
+19
+rc=0 t=0.23
+
+### S22 send help ; send printenv --eol crlf
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help | tee S22-help.out
+rc=0 t=1.09
+$ grep -c "commands: help printenv echo <text>" S22-help.out; grep -c "boot> " S22-help.out
+0
+0
+rc=1 t=0.00
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send printenv --eol crlf | tee S22-printenv.out
+rc=0 t=1.10
+$ grep -c "ver=pilot-1" S22-printenv.out; grep -o "boot> " S22-printenv.out | wc -l
+0
+0
+rc=0 t=0.01
+
+### S23 --baud sur CDC-ACM
+$ probe --backend serial --target /dev/serial/by-id/[masked] --baud 57600 uart send help -t 1 | tee S23-57600.out
+rc=0 t=1.13
+$ stty -F $ESP speed
+57600
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] info | grep -i baud
+rc=1 t=0.14
+$ probe --backend serial --target /dev/serial/by-id/[masked] --baud 115200 uart send help -t 1 | tee S23-115200.out
+rc=0 t=1.10
+$ stty -F $ESP speed
+115200
+rc=0 t=0.00
+$ grep -c "commands:" S23-57600.out S23-115200.out
+S23-57600.out:0
+S23-115200.out:0
+rc=1 t=0.01
+
+### S24 console pilotée
+$ (sleep 1; printf 'help\r'; sleep 1; printf '\035') | script -q -E never -c "probe --backend serial --target /dev/serial/by-id/[masked] uart console" /dev/null
+[probe] attached to /dev/serial/by-id/[masked] (uart, 115200 baud) - escape: Ctrl-]
+[probe] detached
+rc=0 t=2.05
+
+### S07-bis send --expect (hors liste M4, contrôle de rc)
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help --expect '^help'
+probe: expected pattern '^help' not found in the response
+rc=1 t=1.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help --expect 'pong'
+probe: expected pattern 'pong' not found in the response
+rc=1 t=1.09
+
+### ARRÊT du daemon auto par son PID exact
+$ daemon_pids
+run/espilon-probe/[masked].json: {"port": 34157, "pid": 170939}
+rc=0 t=0.00
+kill 170939
+$ daemon_pids
+run/espilon-probe/[masked].json: {"port": 34157, "pid": 170939}
+rc=0 t=0.00
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.00
+
+### R01 reset par RTS/DTR (--reset-on-open) : réénumération USB ? (OBS)
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.00
+$ probe-bridge --medium serial --endpoint $ESP --listen 127.0.0.1:0 --idle-timeout 30 --announce run/reset.json --reset-on-open &
+bridge pid=179992
+t+.05s usb: devnum=94 by-id=../../ttyACM0
+PROBE_BRIDGE_LISTENING 36047
+$ cat run/reset.json
+{"port": 36047, "pid": 179992}rc=0 t=0.00
+$ probe --backend virtual --target tcp://127.0.0.1:36047 uart read -t 2 | od -c | head -6
+0000000   E   S   P   -   R   O   M   :   e   s   p   3   2   c   6   -
+0000020   2   0   2   2   0   9   1   9  \r  \n   B   u   i   l   d   :
+0000040   S   e   p       1   9       2   0   2   2  \r  \n   r   s   t
+0000060   :   0   x   1   5       (   U   S   B   _   U   A   R   T   _
+0000100   H   P   S   Y   S   )   ,   b   o   o   t   :   0   x   c    
+0000120   (   S   P   I   _   F   A   S   T   _   F   L   A   S   H   _
+rc=0 t=0.24
+$ probe --backend virtual --target tcp://127.0.0.1:36047 uart send help -t 1
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.20
+$ kill -0 179992 && echo bridge vivant
+bridge vivant
+rc=0 t=0.00
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.01
+$ cat R01-bridge.err
+rc=0 t=0.00
+kill 179992
+bridge rc=143
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.00
+
+### S20 make conformance-uart-real (reset-on-open, virtuel == réel)
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.00
+$ make -s -C ../_src-c5c6be8 conformance-uart-real TARGET=/dev/serial/by-id/[masked] PYTHON=python
+step argv                         virtual              real (serial/pty)    result
+--------------------------------------------------------------------------------------------
+0    uart read -t 1               '=== espilon ...' x0 '=== espilon ...' x0 OK
+1    uart write help             'wrote 5 byte...' x0 'wrote 5 byte...' x0 OK
+2    uart read -t 1               'help\ncomman...' x0 'help\ncomman...' x0 OK
+3    uart write printenv
+        'wrote 10 byt...' x0 'wrote 10 byt...' x0 OK
+4    uart read -t 1               'printenv\nbo...' x0 'printenv\nbo...' x0 OK
+5    uart write echo hello-uart
+  'wrote 16 byt...' x0 'wrote 16 byt...' x0 OK
+6    uart read -t 1               'echo hello-u...' x0 'echo hello-u...' x0 OK
+7    uart write bogusdev         'wrote 9 byte...' x0 'wrote 9 byte...' x0 OK
+8    uart read -t 1               'bogusdev\nun...' x0 'bogusdev\nun...' x0 OK
+9    uart send help -t 1          'help\ncomman...' x0 'help\ncomman...' x0 OK
+10   uart send echo hello-send... 'echo hello-s...' x0 'echo hello-s...' x0 OK
+11   uart send printenv --eol ... 'printenv\nbo...' x0 'printenv\nbo...' x0 OK
+12   uart read -t 0.3             '' x0                '' x0                OK
+--------------------------------------------------------------------------------------------
+concatenated RX equal: True
+content expectations present (virtual & real): True
+
+RESULT: PASS (virtual == real, content present)
+rc=0 t=6.21
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.00
+$ daemon_pids
+run/espilon-probe/[masked].json: {"port": 34157, "pid": 170939}
+rc=0 t=0.00
+
+### FIN
+
+Script done on 2026-12-19 15:03:10+01:00 [COMMAND_EXIT_CODE="0"]

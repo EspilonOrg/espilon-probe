@@ -1,6 +1,6 @@
 """sub-GHz protocol: ISM-band packet radio + the `subghz` verb group.
 
-Shape: PACKET (radio) (see docs/protocols/subghz.md). Unlike JTAG/SPI this IS a radio, so all
+Shape: PACKET (radio) (see docs/design/protocols/subghz.md). Unlike JTAG/SPI this IS a radio, so all
 four core verbs apply (`scan`/`sniff`/`inject`/`replay`), BOUNDED per convention rule 4 (the
 client enforces count/seconds/timeout on every receive; the sniff loop already lives in the
 virtual backend). The radio-specific args (`--freq`/`--mod`/`--rate`) extend the existing core
@@ -21,17 +21,19 @@ travel over the existing `op()` carrier, so the identical commands later run aga
 
 from __future__ import annotations
 
+import math
 import struct
 
 from ..core.backend import Backend
 from ..core.errors import ProbeError
 from ..core.frame import DLT_USER_PROBE_SUBGHZ
+from ..core.render import safe_text as _safe_text
 
 PROTOCOL = "subghz"
 VERBS = ["scan", "sniff", "inject", "replay", "subghz"]
 PCAP_DLT = DLT_USER_PROBE_SUBGHZ        # 147, the radio capture link type
 
-# 8-byte pseudo-header (docs/protocols/subghz.md section 4), all multi-byte LE:
+# 8-byte pseudo-header (docs/design/protocols/subghz.md section 4), all multi-byte LE:
 #   0  u32 freq_hz | 4 u8 modulation | 5 u16 bitrate | 7 u8 payload_len | 8.. payload
 _PHDR = struct.Struct("<IBHB")
 PSEUDO_HEADER_LEN = _PHDR.size          # 8
@@ -42,6 +44,7 @@ _CODE_TO_MOD = {v: k for k, v in _MOD_TO_CODE.items()}
 MODULATIONS = list(_MOD_TO_CODE)
 
 DEFAULT_RATE = 2000                     # symbols/s, matches meta.default_rate
+MAX_FREQ_HZ = 0xFFFFFFFF                # the u32 freq_hz field of the pseudo-header
 
 
 def parse_freq(text: str | int) -> int:
@@ -52,8 +55,8 @@ def parse_freq(text: str | int) -> int:
     would put energy on the wrong channel.
     """
     if isinstance(text, int):
-        if text <= 0:
-            raise ProbeError(f"subghz: frequency must be positive, got {text}")
+        if not 0 < text <= MAX_FREQ_HZ:
+            raise ProbeError(f"subghz: frequency out of range (1..{MAX_FREQ_HZ} Hz), got {text}")
         return text
     s = str(text).strip().lower()
     if not s:
@@ -70,10 +73,15 @@ def parse_freq(text: str | int) -> int:
     try:
         value = float(s)
     except ValueError:
-        raise ProbeError(f"subghz: cannot parse frequency {text!r}")
+        raise ProbeError(f"subghz: cannot parse frequency '{_safe_text(text, limit=80)}'")
+    if not math.isfinite(value):
+        raise ProbeError(f"subghz: frequency must be a finite number, got '{_safe_text(text, limit=80)}'")
     hz = int(round(value * mult))
     if hz <= 0:
-        raise ProbeError(f"subghz: frequency must be positive, got {text!r}")
+        raise ProbeError(f"subghz: frequency must be positive, got '{_safe_text(text, limit=80)}'")
+    if hz > MAX_FREQ_HZ:
+        raise ProbeError(f"subghz: frequency '{_safe_text(text, limit=80)}' is above {MAX_FREQ_HZ} Hz, the largest the "
+                         "pseudo-header can carry")
     return hz
 
 
@@ -82,7 +90,7 @@ def mod_code(mod: str) -> int:
     code = _MOD_TO_CODE.get(str(mod).strip().lower())
     if code is None:
         raise ProbeError(
-            f"subghz: unknown modulation {mod!r} (supported: {', '.join(MODULATIONS)})")
+            f"subghz: unknown modulation '{_safe_text(mod, limit=80)}' (supported: {', '.join(MODULATIONS)})")
     return code
 
 
@@ -135,6 +143,24 @@ def decode_frame(raw: bytes) -> dict:
     return {"freq": freq, "mod": mod_name(code), "rate": rate, "payload": payload}
 
 
+def rewrite_header(raw: bytes, freq: str | int | None = None, mod: str | None = None,
+                   rate: int | None = None) -> bytes:
+    """Return `raw` with the pseudo-header fields the operator overrode, the payload untouched.
+
+    This is how `replay --freq/--mod/--rate` honour their flags: each captured frame keeps its
+    payload and is re-sent with the radio params the operator asked for, every field not given
+    keeping its captured value. The frame is parsed with the strict `decode_frame` first, so a frame
+    that is not a valid pseudo-header frame is refused, never patched blind.
+    """
+    dec = decode_frame(raw)
+    if freq is None and mod is None and rate is None:
+        return bytes(raw)
+    return encode_frame(dec["payload"],
+                        dec["freq"] if freq is None else freq,
+                        dec["mod"] if mod is None else mod,
+                        dec["rate"] if rate is None else rate)
+
+
 def _result(backend: Backend, verb: str, **kwargs) -> dict:
     """Call `op()` and guarantee a dict result (see jtag._result for the rationale).
 
@@ -144,7 +170,7 @@ def _result(backend: Backend, verb: str, **kwargs) -> dict:
     if res is None:
         raise ProbeError(f"backend returned a null result for {verb}")
     if not isinstance(res, dict):
-        raise ProbeError(f"backend returned a non-object result for {verb}: {res!r}")
+        raise ProbeError(f"backend returned a non-object result for {verb}: '{_safe_text(res, limit=80)}'")
     return res
 
 
@@ -167,7 +193,7 @@ def band_list(backend: Backend) -> list[dict]:
     if raw is None:
         raw = []
     if not isinstance(raw, list):
-        raise ProbeError(f"backend returned non-list bands {raw!r}")
+        raise ProbeError(f"backend returned non-list bands '{_safe_text(raw, limit=80)}'")
     return [band for band in raw if isinstance(band, dict)]
 
 

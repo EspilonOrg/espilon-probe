@@ -26,6 +26,11 @@ def test_demo_run_exits_zero_and_tells_the_story(capsys):
     assert out.index("locked") < out.index("open")
     # It ends by pointing the same commands at real hardware.
     assert "--backend hci" in out
+    # Every command line it prints pastes into a stock zsh: no `# comment` after a command, no
+    # `<placeholder>` (a redirection to the shell).
+    for line in out.splitlines():
+        if line.lstrip().startswith(("$ probe", "probe ")):
+            assert "#" not in line and "<" not in line and ">" not in line, line
     # Flag-free: no flag marker or brace-wrapped secret leaks into the demo output.
     assert "flag" not in out.lower()
     assert "{" not in out and "}" not in out

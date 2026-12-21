@@ -1,0 +1,1057 @@
+/* The theme of probe.espilon.net: the Espilon charter on top of Material.
+ *
+ * Two palettes, picked by the switch in the header (mkdocs.yml, theme.palette):
+ *   slate    "Board", the default: a dark solder mask, copper links, silkscreen text
+ *   default  "Datasheet": paper, ink, the same copper a shade darker
+ * One colour per meaning, the same names in both:
+ *   --board   page background        --silk      headings, strong text
+ *   --mask-2  raised flat surface    --silk-dim  secondary text
+ *   --rule    thin rules             --cu        links, brand, the current item
+ *   --ok / --warn / --danger         tip, warning, danger (admonitions only)
+ * Flat and square: no glow, no gradient, no blur, no rounded tinted card. The only box-shadow
+ * words below reset Material's.
+ *
+ * The templates that carry the esp-* classes are in contrib/docs-site/overrides/partials/.
+ */
+
+:root {
+  --mono: "IBM Plex Mono", var(--md-code-font-family, ui-monospace), monospace;
+  --term-bg: #0e0e12;            /* the terminal recordings are dark in both palettes */
+}
+
+/* ─── Board (dark, default) ─── */
+[data-md-color-scheme="slate"] {
+  color-scheme: dark;
+  --board: #0e0e12;
+  --mask-2: #15151a;
+  --rule: #2c2c34;
+  --rule-2: #40404c;
+  --silk: #eaeaee;
+  --silk-dim: #9898a8;
+  --nav-ink: #eaeaee;            /* the left navigation's links: the text colour, not the dim one */
+  --cu: #0099ff;
+  --cu-hover: #33adff;
+  --cu-line: rgba(0, 153, 255, .45);
+  --cu-text: #0099ff;            /* blue text: links, terms, commands; 6:1 on the tinted panels */
+  --chip: #1c1c22;               /* inline code: a surface a shade lighter than the board */
+  --field: #15151a;              /* a form field: a shade off the board */
+  --field-line: #6a6a78;         /* its edge, 3.6:1 on the board (a field must read as one) */
+  --ok: #3ad07f;
+  --warn: #ffb020;
+  --danger: #ff3b5c;
+
+  --md-hue: 240;
+  --md-primary-fg-color: #0099ff;
+  --md-primary-fg-color--light: #33adff;
+  --md-primary-fg-color--dark: #007acc;
+  --md-primary-bg-color: #eaeaee;
+  --md-primary-bg-color--light: rgba(234, 234, 238, .7);
+  --md-accent-fg-color: #33adff;
+  --md-accent-fg-color--transparent: rgba(0, 153, 255, .1);
+  --md-accent-bg-color: #0e0e12;
+
+  --md-default-bg-color: #0e0e12;
+  --md-default-bg-color--light: rgba(14, 14, 18, .7);
+  --md-default-bg-color--lighter: rgba(14, 14, 18, .3);
+  --md-default-bg-color--lightest: rgba(14, 14, 18, .12);
+  --md-default-fg-color: #eaeaee;
+  --md-default-fg-color--light: #9898a8;
+  --md-default-fg-color--lighter: rgba(234, 234, 238, .4);
+  --md-default-fg-color--lightest: #2c2c34;
+
+  --md-typeset-color: #d9d9df;
+  --md-typeset-a-color: var(--cu-text);
+  --md-typeset-table-color: #2c2c34;
+  --md-typeset-table-color--light: #15151a;
+
+  --md-code-bg-color: #15151a;
+  --md-code-fg-color: #eaeaee;
+  --md-code-hl-color: rgba(0, 153, 255, .14);
+  --md-code-hl-color--light: rgba(0, 153, 255, .08);
+  --md-code-hl-keyword-color: #0099ff;
+  --md-code-hl-function-color: #0099ff;
+  --md-code-hl-constant-color: #0099ff;
+  --md-code-hl-string-color: #9fe0b8;
+  --md-code-hl-number-color: #eaeaee;   /* numbers and variables in the text colour: no orange */
+  --md-code-hl-special-color: #eaeaee;
+  --md-code-hl-variable-color: #eaeaee;
+  --md-code-hl-name-color: #eaeaee;
+  --md-code-hl-operator-color: #9898a8;
+  --md-code-hl-punctuation-color: #9898a8;
+  --md-code-hl-comment-color: #9898a8;
+  --md-code-hl-generic-color: #9898a8;
+
+  --md-footer-bg-color: #0e0e12;
+  --md-footer-bg-color--dark: #0e0e12;
+  --md-footer-fg-color: #eaeaee;
+  --md-footer-fg-color--light: #9898a8;
+  --md-footer-fg-color--lighter: rgba(234, 234, 238, .4);
+}
+
+/* ─── Datasheet (light) ─── */
+[data-md-color-scheme="default"] {
+  color-scheme: light;
+  --board: #f4f3ef;
+  --mask-2: #ebe9e3;
+  --rule: #d3d0c6;
+  --rule-2: #b9b5a8;
+  --silk: #14141a;
+  --silk-dim: #55555f;
+  --nav-ink: #55555f;            /* the left navigation's links on paper: the dark ink, as before */
+  --cu: #0070c0;
+  --cu-hover: #004a80;
+  --cu-line: rgba(0, 112, 192, .45);
+  --cu-text: #00609f;            /* #0070c0 is 4.2:1 on the tinted panels; this is 5.6:1 there */
+  --chip: #ebe9e3;
+  --field: #ffffff;
+  --field-line: #8a8679;         /* 3.3:1 on the paper, 3.6:1 on the field */
+  --ok: #1d7a46;
+  --warn: #a35f00;
+  --danger: #c8102e;
+
+  --md-primary-fg-color: #0070c0;
+  --md-primary-fg-color--light: #2a8ad0;
+  --md-primary-fg-color--dark: #005a9c;
+  --md-primary-bg-color: #14141a;
+  --md-primary-bg-color--light: rgba(20, 20, 26, .7);
+  --md-accent-fg-color: #005a9c;
+  --md-accent-fg-color--transparent: rgba(0, 112, 192, .1);
+  --md-accent-bg-color: #f4f3ef;
+
+  --md-default-bg-color: #f4f3ef;
+  --md-default-bg-color--light: rgba(244, 243, 239, .7);
+  --md-default-bg-color--lighter: rgba(244, 243, 239, .3);
+  --md-default-bg-color--lightest: rgba(244, 243, 239, .12);
+  --md-default-fg-color: #14141a;
+  --md-default-fg-color--light: #55555f;
+  --md-default-fg-color--lighter: rgba(20, 20, 26, .4);
+  --md-default-fg-color--lightest: #d3d0c6;
+
+  --md-typeset-color: #24242c;
+  --md-typeset-a-color: var(--cu-text);
+  --md-typeset-table-color: #d3d0c6;
+  --md-typeset-table-color--light: #ebe9e3;
+
+  --md-code-bg-color: #ebe9e3;
+  --md-code-fg-color: #14141a;
+  --md-code-hl-color: rgba(0, 112, 192, .14);
+  --md-code-hl-color--light: rgba(0, 112, 192, .08);
+  --md-code-hl-keyword-color: #0070c0;
+  --md-code-hl-function-color: #0070c0;
+  --md-code-hl-constant-color: #0070c0;
+  --md-code-hl-string-color: #1d7a46;
+  --md-code-hl-number-color: #14141a;
+  --md-code-hl-special-color: #14141a;
+  --md-code-hl-variable-color: #14141a;
+  --md-code-hl-name-color: #14141a;
+  --md-code-hl-operator-color: #55555f;
+  --md-code-hl-punctuation-color: #55555f;
+  --md-code-hl-comment-color: #55555f;
+  --md-code-hl-generic-color: #55555f;
+
+  --md-footer-bg-color: #f4f3ef;
+  --md-footer-bg-color--dark: #f4f3ef;
+  --md-footer-fg-color: #14141a;
+  --md-footer-fg-color--light: #55555f;
+  --md-footer-fg-color--lighter: rgba(20, 20, 26, .4);
+}
+
+body { background: var(--board); }
+
+/* ─── Width ───
+ * Material caps the grid at 61rem, which leaves a narrow column in the middle of a wide screen.
+ * The grid takes 94% of the viewport (3% of margin on each side), the two sidebars widen a little,
+ * and the text column takes the rest. Running text stops at a readable measure; tables, code
+ * blocks and the recordings use the whole column. */
+.md-grid { max-width: 94vw; }
+@media screen and (max-width: 76.234375em) {
+  .md-grid { max-width: none; }
+}
+@media screen and (min-width: 60em) and (max-width: 99.984375em) {
+  .md-sidebar--primary,
+  .md-sidebar--secondary { width: 11rem; }
+}
+@media screen and (min-width: 100em) {
+  .md-sidebar--primary,
+  .md-sidebar--secondary { width: 13.5rem; }
+}
+.md-content__inner { margin-left: 1.6rem; margin-right: 1.6rem; }
+@media screen and (max-width: 44.984375em) {
+  .md-content__inner { margin-left: .8rem; margin-right: .8rem; }
+}
+.md-typeset > p,
+.md-typeset > ul,
+.md-typeset > ol,
+.md-typeset > dl,
+.md-typeset > blockquote,
+.md-typeset > .admonition,
+.md-typeset > details { max-width: 46rem; }
+
+/* ─── Header ─── */
+.md-header,
+.md-header--shadow {
+  background: var(--board);
+  color: var(--silk);
+  border-bottom: 1px solid var(--rule);
+  box-shadow: none;
+}
+.md-header__inner { gap: .2rem; padding: 0 .6rem; }
+.md-header__button { color: var(--silk-dim); margin: .2rem .1rem; }
+.md-header__button:hover,
+.md-header__button:focus-visible { opacity: 1; color: var(--cu); }
+
+.esp-brand {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  margin: 0 auto 0 .3rem;
+  font-family: var(--mono);
+  font-size: .8rem;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+  color: var(--silk);
+}
+.esp-brand:hover,
+.esp-brand:focus-visible { color: var(--silk); }
+.esp-brand__mark { width: 20px; height: 23px; flex: 0 0 auto; }
+.esp-brand__org { color: var(--cu); }
+.esp-brand__sep { color: var(--rule-2); font-weight: 400; }
+.esp-brand__tool { color: var(--silk); }
+
+.esp-links { display: none; }
+@media screen and (min-width: 60em) {
+  .esp-brand { margin-right: 1.4rem; }
+  .esp-links {
+    display: flex;
+    align-items: stretch;
+    align-self: stretch;
+    gap: .1rem;
+    margin-right: auto;
+  }
+}
+.esp-links__link {
+  display: flex;
+  align-items: center;
+  padding: 0 .65rem;
+  font-size: .7rem;
+  color: var(--silk-dim);
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.esp-links__link:hover,
+.esp-links__link:focus-visible { color: var(--silk); background: var(--mask-2); }
+.esp-links__link--current { color: var(--silk); border-bottom-color: var(--cu); }
+/* from 60em to 76.25em the header holds the brand, four links (the French "Documentation" is the
+   longest), the search field, the language and the theme switches: tighter spacing there, so the
+   theme switch stays on screen at 960 px in both languages. An open search field widens (to
+   23.4rem, then 34.4rem from 76.25em): up to 125em it takes the links' place while it is open,
+   so the switches never leave the screen. */
+@media screen and (min-width: 60em) and (max-width: 76.234375em) {
+  .esp-brand { margin-right: .7rem; }
+  .esp-links__link { padding: 0 .45rem; }
+  .md-search { margin: 0 .3rem; }
+}
+@media screen and (min-width: 60em) and (max-width: 124.984375em) {
+  [data-md-toggle="search"]:checked ~ .md-header .esp-links { display: none; }
+}
+
+/* search: a square field that reads as one in both palettes, closed or open: its own fill, an
+ * edge at 3:1 or more against the header, the copper edge while it is open */
+.md-search__form,
+[data-md-toggle="search"]:checked ~ .md-header .md-search__form {
+  background: var(--field);
+  border: 1px solid var(--field-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+.md-search__form:hover { background: var(--field); border-color: var(--silk-dim); }
+[data-md-toggle="search"]:checked ~ .md-header .md-search__form,
+.md-search__form:focus-within { border-color: var(--cu); }
+.md-search__input,
+.md-search__suggest { font-family: var(--mono); font-size: .65rem; }
+.md-search__input { color: var(--silk); }
+.md-search__input::placeholder { color: var(--silk-dim); }
+.md-search__icon { color: var(--silk-dim); }
+.md-search__output,
+[data-md-toggle="search"]:checked ~ .md-header .md-search__output {
+  background: var(--board);
+  border: 1px solid var(--rule);
+  border-top: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.md-search__scrollwrap { background: var(--board); }
+.md-search-result__meta {
+  background: var(--mask-2);
+  color: var(--silk-dim);
+  font-family: var(--mono);
+  font-size: .55rem;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.md-search-result__link:hover,
+.md-search-result__link:focus,
+.md-search-result__more > summary:hover > div { background: var(--mask-2); }
+.md-search__scrollwrap:focus-visible,
+.md-search-result__link:focus-visible { outline: 2px solid var(--cu); outline-offset: -2px; }
+.md-search-result mark { color: var(--cu); }
+@media screen and (max-width: 59.984375em) {
+  .md-search__inner { background: var(--board); }
+}
+@media screen and (min-width: 60em) {
+  .md-search { margin: 0 .5rem; }
+}
+
+@media screen and (max-width: 29.984375em) {
+  .md-header__inner { padding: 0 .2rem; gap: 0; }
+  .md-header__button { margin: .2rem 0; padding: .35rem; }
+  .esp-brand { gap: .3rem; margin-left: .1rem; font-size: .75rem; }
+}
+
+/* the language switch: two silkscreen labels, the current one filled in copper */
+.esp-lang {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin: 0 .2rem;
+  border: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: .6rem;
+  font-weight: 600;
+  letter-spacing: .08em;
+}
+.esp-lang__link { padding: .3rem .45rem; color: var(--silk-dim); line-height: 1; }
+.esp-lang__link + .esp-lang__link { border-left: 1px solid var(--rule); }
+.esp-lang__link:hover,
+.esp-lang__link:focus-visible { color: var(--silk); background: var(--mask-2); }
+.esp-lang__link--current,
+.esp-lang__link--current:hover,
+.esp-lang__link--current:focus-visible { color: var(--board); background: var(--cu); }
+
+/* the light / dark switch: the keyboard focus is on a hidden radio button, the ring is drawn on
+   the visible label, in the blue and as thick as every other focus ring (Material draws a pale
+   automatic outline there). In either palette the focused radio may be the one whose own label
+   is hidden (the light palette focuses the first one), so the ring goes on whichever label shows
+   while any option of the switch has the keyboard focus. */
+.md-header__option .md-option:focus-visible + label,
+.md-header__option .md-option.focus-visible + label,
+.md-header__option:has(.md-option:focus-visible) label:not([hidden]),
+.md-header__option:has(.md-option.focus-visible) label:not([hidden]) {
+  outline: 2px solid var(--cu);
+  outline-offset: 2px;
+  color: var(--cu);
+}
+
+/* inline code with no space is one token: no line break at its hyphen or slash
+   (contrib/docs-site/hooks/console_blocks.py, keep_inline_code_whole); a long one in a table cell
+   may break after a `/` or a `_` only (esp-wb: whole pieces joined by <wbr>), so a column is
+   never wider than its widest piece */
+.md-typeset code.esp-nw { white-space: nowrap; }
+.md-typeset code.esp-wb { white-space: normal; overflow-wrap: normal; }
+.md-typeset code.esp-wb > .esp-nw { white-space: nowrap; }
+/* a string or a variable name in a wrapping PowerShell, ini or Dockerfile line: one unit */
+.md-typeset .esp-row .esp-w,
+.md-typeset .esp-line .esp-w { white-space: nowrap; }
+
+/* ─── Left navigation, and the drawer on small screens ───
+ * The navigation is a permanent left column from 60em (960 px), where Material keeps it in a drawer
+ * up to 76.25em (1220 px): a laptop never needs the drawer. Between the two widths Material styles
+ * the navigation as a drawer, so the block "the column from 60em" turns those drawer rules back
+ * into Material's own column rules (the values are Material 9.8's, from its min-width: 76.25em
+ * rules); there the right table of contents leaves the screen and comes under the current page in
+ * the left column, so the text keeps at least 36rem. Below 60em the drawer opens under the header,
+ * which stays readable and usable while it is open.
+ * The type is Material's indentation with the charter's colours: the current page in copper with
+ * a copper edge, a section label in the Espilon blue (--cu: #0099ff on the board, #0070c0 on the
+ * paper, 4.6:1 there), the drawer title too. */
+@media screen and (min-width: 60em) {
+  .md-nav--primary > .md-nav__title { display: none; }
+  .md-sidebar--primary .md-nav__link {
+    font-size: .68rem;
+    color: var(--nav-ink);
+    border-left: 2px solid transparent;
+    padding-left: .5rem;
+    margin-left: -.5rem;
+  }
+  .md-sidebar--primary .md-nav__link:hover,
+  .md-sidebar--primary .md-nav__link:focus-visible { color: var(--cu-hover); border-left-color: var(--rule-2); }
+  .md-sidebar--primary .md-nav__link--active,
+  .md-sidebar--primary .md-nav__link--active:hover,
+  .md-sidebar--primary .md-nav__link--active:focus-visible { color: var(--cu); border-left-color: var(--cu); }
+  .md-sidebar--primary .md-nav__item--section > .md-nav__link,
+  .md-sidebar--primary .md-nav__item--section > .md-nav__link:hover {
+    font-family: var(--mono);
+    font-size: .56rem;
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--cu);
+    border-left-color: transparent;
+    margin-top: 1rem;
+  }
+  /* a link inside a label (navigation.indexes) keeps the label's look */
+  .md-sidebar--primary .md-nav__container > .md-nav__link {
+    font-size: inherit;
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .md-sidebar--primary .md-nav__item--section > .md-nav__container > .md-nav__link { color: var(--cu); }
+  .md-sidebar--primary .md-nav__item--section > .md-nav__container > .md-nav__link:hover,
+  .md-sidebar--primary .md-nav__item--section > .md-nav__container > .md-nav__link:focus-visible { color: var(--cu-hover); }
+  .md-sidebar--primary .md-nav__container > .md-nav__link--active { color: var(--cu); }
+}
+
+/* a scrolled navigation fades out at its top edge, so an entry cut there reads as "more above"
+   (assets/brand/site.js sets data-esp-scrolled) */
+@media screen and (min-width: 60em) {
+  .md-sidebar--primary .md-sidebar__scrollwrap[data-esp-scrolled] {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 1.6rem);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 1.6rem);
+  }
+  /* and at its bottom edge while there is more below (data-esp-more), the same way */
+  .md-sidebar--primary .md-sidebar__scrollwrap[data-esp-more] {
+    -webkit-mask-image: linear-gradient(to top, transparent 0, #000 1.6rem);
+    mask-image: linear-gradient(to top, transparent 0, #000 1.6rem);
+  }
+  .md-sidebar--primary .md-sidebar__scrollwrap[data-esp-scrolled][data-esp-more] {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 1.6rem,
+                                        #000 calc(100% - 1.6rem), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 1.6rem,
+                                #000 calc(100% - 1.6rem), transparent 100%);
+  }
+}
+
+/* the column from 60em: Material's drawer rules undone, its column rules applied */
+@media screen and (min-width: 60em) and (max-width: 76.234375em) {
+  .md-header__button[for="__drawer"],
+  .md-overlay { display: none; }
+  .md-sidebar--primary,
+  [data-md-toggle="drawer"]:checked ~ .md-container .md-sidebar--primary {
+    position: sticky;
+    top: 2.4rem;
+    left: auto;
+    z-index: auto;
+    height: calc(100vh - 2.4rem);
+    background: transparent;
+    box-shadow: none;
+    transform: none;
+    transition: none;
+  }
+  .md-sidebar--primary .md-sidebar__scrollwrap {
+    position: static;
+    height: 100%;
+    margin: 0 .2rem;
+    overflow-y: auto;
+  }
+  .md-sidebar--secondary:not([hidden]) { display: none; }
+
+  .md-sidebar--primary .md-nav--primary,
+  .md-sidebar--primary .md-nav--primary .md-nav {
+    position: static;
+    display: block;
+    height: auto;
+    z-index: auto;
+    background: transparent;
+  }
+  .md-sidebar--primary .md-nav--primary .md-nav__item {
+    font-size: inherit;
+    line-height: inherit;
+    border-top: 0;
+  }
+  .md-sidebar--primary .md-nav--primary .md-nav__title { display: none; }
+  .md-sidebar--primary .md-nav--primary .md-nav__title ~ .md-nav__list {
+    overflow: visible;
+    scroll-snap-type: none;
+    background: transparent;
+    box-shadow: none;
+  }
+  .md-sidebar--primary .md-nav--primary .md-nav__list { padding-left: .6rem; padding-bottom: .4rem; }
+  .md-sidebar--primary .md-nav--primary .md-nav__link { margin-top: .625em; padding-top: 0; padding-bottom: 0; }
+  .md-sidebar--primary .md-nav--primary .md-nav__item > .md-nav__link { margin-right: .4rem; }
+  /* a group folds in place (Material's grid fold), it is no longer a panel that slides in */
+  .md-sidebar--primary .md-nav__toggle ~ .md-nav {
+    display: grid;
+    grid-template-rows: minmax(.4rem, 0fr);
+    visibility: collapse;
+    opacity: 0;
+    transform: none;
+    transition: grid-template-rows .25s cubic-bezier(.86, 0, .07, 1), opacity .25s, visibility 0s .25s;
+  }
+  .md-sidebar--primary .md-nav__toggle ~ .md-nav > .md-nav__list { overflow: hidden; }
+  .md-sidebar--primary .md-nav__toggle.md-toggle--indeterminate ~ .md-nav,
+  .md-sidebar--primary .md-nav__toggle:checked ~ .md-nav {
+    grid-template-rows: minmax(.4rem, 1fr);
+    visibility: visible;
+    opacity: 1;
+  }
+  .md-sidebar--primary .md-nav__item--section { display: block; margin: 1.25em 0; }
+  .md-sidebar--primary .md-nav__item--section:last-child { margin-bottom: 0; }
+  .md-sidebar--primary .md-nav__item--section > .md-nav__link:not(.md-nav__container) { pointer-events: none; }
+  .md-sidebar--primary .md-nav__item--section > .md-nav__link .md-icon,
+  .md-sidebar--primary .md-nav__item--section > .md-nav__link > [for] { display: none; }
+  .md-sidebar--primary .md-nav__item--section > .md-nav {
+    display: block;
+    visibility: visible;
+    opacity: 1;
+    margin-left: -.6rem;
+  }
+  .md-sidebar--primary .md-nav__item--section > .md-nav > .md-nav__list > .md-nav__item { padding: 0; }
+  [dir] .md-sidebar--primary .md-nav--primary .md-nav__link .md-nav__icon {
+    width: .9rem;
+    height: .9rem;
+    margin: 0;
+    font-size: inherit;
+    border-radius: 100%;
+  }
+  .md-sidebar--primary .md-nav--primary .md-nav__link .md-nav__icon::after {
+    display: inline-block;
+    vertical-align: -.1rem;
+    border-radius: 100%;
+  }
+  .md-sidebar--primary .md-nav__item--nested .md-nav__toggle:checked ~ .md-nav__link .md-nav__icon::after { transform: rotate(90deg); }
+  /* the table of contents of the current page, under its link */
+  .md-sidebar--primary .md-nav__link[for="__toc"] ~ .md-nav--secondary {
+    display: block;
+    visibility: visible;
+    opacity: 1;
+    margin: .3rem 0 .5rem .1rem;
+    border-left: 1px solid var(--rule);
+  }
+  [dir] .md-sidebar--primary .md-nav--primary .md-nav--secondary .md-nav__item .md-nav__link {
+    font-size: .64rem;
+    margin-left: 0;
+    padding-left: .5rem;
+    border-left: 0;
+  }
+}
+
+.md-nav--primary .md-nav__title,
+.md-nav--primary .md-nav__title[for="__drawer"] {
+  background: var(--board);
+  color: var(--cu);
+  box-shadow: none;
+  font-family: var(--mono);
+  font-weight: 600;
+}
+.md-nav--primary .md-nav__title[for="__drawer"] { border-bottom: 1px solid var(--rule); }
+.md-nav--primary .md-nav__title[for="__drawer"] .esp-brand__org,
+.md-nav--primary .md-nav__title[for="__drawer"] .esp-brand__tool { color: var(--cu); }
+.md-nav__title .md-nav__button.md-logo img { width: 20px; height: 23px; }
+@media screen and (max-width: 59.984375em) {
+  /* the drawer opens under the header: the brand, the search and the switches stay on screen,
+     not dimmed, and the drawer button closes it */
+  .md-header__inner { height: 2.4rem; }
+  .md-sidebar--primary,
+  .md-overlay { top: calc(2.4rem + 1px); }
+  .md-sidebar--primary { height: calc(100% - 2.4rem - 1px); }
+  /* the drawer title: the mark and the name on one line, as in the header */
+  .md-nav--primary .md-nav__title[for="__drawer"] {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    height: auto;
+    padding: .9rem .8rem;
+    font-size: .8rem;
+    line-height: 1;
+  }
+  .md-nav--primary .md-nav__title .md-nav__button.md-logo {
+    position: static;
+    display: flex;
+    margin: 0;
+    padding: 0;
+  }
+  .md-nav--primary,
+  .md-nav--primary .md-nav { background: var(--board); }
+  .md-nav--primary .md-nav__item { border-top: 1px solid var(--rule); }
+  .md-nav--primary .md-nav__link--active { color: var(--cu); }
+  /* a section of the drawer reads as the label it is in the left column */
+  .md-nav--primary .md-nav__item--section > .md-nav__link {
+    font-family: var(--mono);
+    font-size: .66rem;
+    font-weight: 600;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--cu);
+  }
+}
+.esp-drawer-links {
+  display: flex;
+  flex-direction: column;
+  padding: .6rem .8rem 1.2rem;
+  border-top: 1px solid var(--rule);
+}
+.esp-drawer-links__title {
+  font-family: var(--mono);
+  font-size: .56rem;
+  font-weight: 600;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--cu);
+  padding: .4rem 0;
+}
+.esp-drawer-links__link { padding: .45rem 0; color: var(--silk); }
+.esp-drawer-links__link:hover,
+.esp-drawer-links__link:focus-visible { color: var(--cu); }
+@media screen and (min-width: 60em) {
+  .esp-drawer-links { display: none; }
+}
+
+/* ─── Right table of contents ─── */
+.md-nav--secondary .md-nav__title,
+.md-sidebar--secondary .md-nav__title {
+  font-family: var(--mono);
+  font-size: .56rem;
+  font-weight: 600;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--silk-dim);
+  background: var(--board);
+  box-shadow: none;
+}
+.md-nav--secondary .md-nav__link { font-size: .66rem; color: var(--silk-dim); }
+.md-nav--secondary .md-nav__link:hover { color: var(--silk); }
+.md-nav--secondary .md-nav__link--active { color: var(--cu); }
+@media screen and (min-width: 60em) {
+  .md-sidebar--secondary .md-nav--secondary { border-left: 1px solid var(--rule); padding-left: .2rem; }
+}
+
+/* ─── Type ─── */
+.md-typeset { line-height: 1.7; }
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3,
+.md-typeset h4,
+.md-typeset h5,
+.md-typeset h6 {
+  font-family: var(--mono);
+  color: var(--silk);
+  letter-spacing: -.01em;
+}
+.md-typeset h1 {
+  font-size: 1.9rem;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  line-height: 1.15;
+  margin: .4rem 0 1.2rem;
+  padding-bottom: .8rem;
+  border-bottom: 1px solid var(--rule);
+}
+.md-typeset h2 { font-size: 1.2rem; font-weight: 600; line-height: 1.3; margin: 2.2rem 0 .8rem; }
+.md-typeset h3 { font-size: .95rem; font-weight: 600; margin: 1.7rem 0 .6rem; }
+/* the structure in the Espilon blue: a short rule over each section, an edge on each sub-section */
+.md-typeset h2::before {
+  content: "";
+  display: block;
+  width: 1.6rem;
+  height: 2px;
+  margin-bottom: .6rem;
+  background: var(--cu);
+}
+.md-typeset h3 { border-left: 2px solid var(--cu); padding-left: .55rem; }
+.md-typeset h4 { font-size: .8rem; font-weight: 600; }
+@media screen and (max-width: 44.984375em) {
+  .md-typeset h1 { font-size: 1.45rem; }      /* a long title takes two lines on a phone, not four */
+}
+.md-typeset strong { color: var(--silk); }
+
+.md-typeset a {
+  color: var(--cu-text);
+  text-decoration: underline;
+  text-decoration-color: var(--cu-line);
+  text-underline-offset: 3px;
+}
+.md-typeset a:hover,
+.md-typeset a:focus { color: var(--cu-hover); text-decoration-color: currentColor; }
+.md-typeset .headerlink { text-decoration: none; color: var(--silk-dim); }
+.md-typeset .headerlink:hover,
+.md-typeset .headerlink:focus { color: var(--cu-text); }
+
+/* inline code: a flat chip a shade off the page, the text in the body colour; a chip that opens a
+   list item names a verb, an option or a field (contrib/docs-site/hooks/console_blocks.py marks it
+   esp-term) and is drawn in the blue */
+.md-typeset code,
+.md-typeset kbd {
+  font-family: var(--mono);
+  color: var(--md-typeset-color);
+  background: var(--chip);
+  border-radius: 0;
+  box-shadow: none;
+}
+.md-typeset code.esp-term { color: var(--cu-text); font-weight: 600; }
+.md-typeset :not(pre) > code {
+  border: 1px solid var(--rule);
+  padding: 0 .3em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;     /* a chip split over two lines is drawn closed on both */
+}
+.md-typeset a code { color: inherit; }
+.md-typeset th code { color: inherit; }
+/* a heading that is a command (the CLI reference) reads as one, not as a chip */
+.md-typeset h2 code,
+.md-typeset h3 code { background: transparent; border: 0; padding: 0; color: inherit; }
+
+.md-typeset hr { border-bottom: 1px solid var(--rule); }
+
+/* ─── Code blocks: a flat panel ─── */
+.md-typeset pre {
+  border: 1px solid var(--rule);
+  background: var(--mask-2);
+  border-radius: 0;
+}
+.md-typeset pre > code {
+  background: var(--mask-2);
+  border: 0;
+  border-radius: 0;
+  padding: .8rem 1rem;
+  line-height: 1.7;
+  color: var(--silk);
+}
+.md-typeset .md-code__nav,
+.md-typeset pre:hover .md-code__nav { background: transparent; border-radius: 0; }
+.md-typeset .md-code__button { color: var(--silk-dim); }
+.md-typeset .md-code__button:hover,
+.md-typeset .md-code__button:focus-visible { color: var(--cu); }
+.md-clipboard { color: var(--silk-dim); }
+.md-clipboard:hover,
+.md-clipboard:focus { color: var(--cu); }
+
+/* the terminal blocks (contrib/docs-site/hooks/console_blocks.py): the command and the verb in the
+   blue, the arguments in the text colour, the prompt and the comments muted, the output in the
+   secondary colour. Each line is a block (esp-line, esp-row in a text block); a line too long for
+   the column wraps with a hanging indent, an option and its value move to the next line together,
+   so does the value after `export NAME=`. A table row (esp-line--tab, esp-row--tab) keeps its
+   alignment: it stays one line and the block scrolls. The newline between two lines (esp-nl) is
+   there for the search index only. */
+.md-typeset .esp-line,
+.md-typeset .esp-row {
+  display: block;
+  padding-left: 2ch;
+  text-indent: -2ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.md-typeset .esp-line--tab,
+.md-typeset .esp-row--tab {
+  padding-left: 0;
+  text-indent: 0;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.md-typeset .esp-nl { display: none; }
+.md-typeset .esp-keep { white-space: nowrap; }
+.md-typeset .esp-opt { display: inline-block; max-width: 100%; text-indent: 0; }
+.md-typeset .esp-cmd,
+.md-typeset .esp-verb { color: var(--cu-text); }
+.md-typeset .esp-cmt,
+.md-typeset .highlight .gp { color: var(--silk-dim); }
+.md-typeset .highlight .go { color: var(--silk-dim); }
+/* the copy button copies the commands only: no prompt, no output, one command per line */
+.md-typeset code[data-md-copying] .gp,
+.md-typeset code[data-md-copying] .go,
+.md-typeset code[data-md-copying] .esp-line:not(.esp-line--cmd) { display: none; }
+
+/* ─── Tables: datasheet rules, the whole column wide ─── */
+.md-typeset__table { display: block; }
+.md-typeset table:not([class]) {
+  display: table;
+  width: 100%;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  border-collapse: collapse;
+  font-size: .68rem;
+}
+.md-typeset table:not([class]) th {
+  font-family: var(--mono);
+  font-size: .6rem;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--silk);
+  background: var(--mask-2);
+  border-bottom: 1px solid var(--cu-line);
+  min-width: 0;
+}
+.md-typeset table:not([class]) td {
+  border-top: 1px solid var(--rule);
+  vertical-align: top;
+}
+/* a code chip in a cell: a single word never breaks; a command (contrib/docs-site/hooks/
+   console_blocks.py marks it esp-chip) wraps between its words, an option with its value, so a
+   wide command table fits its column instead of being cut at its edge */
+.md-typeset table:not([class]) td code { white-space: nowrap; word-break: normal; }
+.md-typeset table:not([class]) td code.esp-chip { white-space: normal; }
+.md-typeset table:not([class]) td code .esp-w { white-space: nowrap; }
+.md-typeset table:not([class]) th + th,
+.md-typeset table:not([class]) td + td { border-left: 1px solid var(--rule); }
+.md-typeset table:not([class]) tbody tr:hover { background: var(--mask-2); box-shadow: none; }
+/* on a phone each row stacks: every cell under its column's label (data-label, from the hook),
+   nothing to the right of the screen */
+@media screen and (max-width: 44.984375em) {
+  .md-typeset__table,
+  .md-typeset table:not([class]),
+  .md-typeset table:not([class]) tbody,
+  .md-typeset table:not([class]) tr,
+  .md-typeset table:not([class]) td { display: block; width: 100%; }
+  .md-typeset table:not([class]) thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .md-typeset table:not([class]) tr { border-top: 1px solid var(--rule); padding: .35rem 0; }
+  .md-typeset table:not([class]) tbody tr:first-child { border-top: 0; }
+  .md-typeset table:not([class]) td,
+  .md-typeset table:not([class]) td + td { border: 0; padding: .15rem .7rem; min-width: 0; }
+  .md-typeset table:not([class]) td.esp-empty { display: none; }
+  .md-typeset table:not([class]) td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-family: var(--mono);
+    font-size: .56rem;
+    font-weight: 600;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--silk-dim);
+  }
+  .md-typeset table:not([class]) td code { white-space: normal; overflow-wrap: anywhere; }
+  .md-typeset table:not([class]) td code.esp-nw { white-space: nowrap; overflow-wrap: normal; }
+  .md-typeset table:not([class]) td code.esp-wb { white-space: normal; overflow-wrap: normal; }
+}
+
+/* ─── Admonitions: flat, square, a coloured edge and title per meaning ─── */
+[dir] .md-typeset .admonition,
+[dir] .md-typeset details {
+  --c: var(--cu-text);
+  background: var(--mask-2);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--c);
+  border-radius: 0;
+  box-shadow: none;
+  font-size: .72rem;
+  color: var(--md-typeset-color);
+}
+.md-typeset .admonition:focus-within,
+.md-typeset details:focus-within { box-shadow: none; }
+[dir] .md-typeset :is(.admonition, details) > :is(.admonition-title, summary) {
+  background: transparent;
+  color: var(--c);
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: .66rem;
+  letter-spacing: .04em;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+}
+[dir] .md-typeset :is(.admonition, details) > :is(.admonition-title, summary)::before { background-color: var(--c); }
+[dir] .md-typeset details > summary::after { background-color: var(--silk-dim); }
+[dir] .md-typeset details:not([open]) > summary { border-bottom: 0; }
+[dir] .md-typeset :is(.admonition, details):is(.note, .abstract, .summary, .tldr, .info, .todo, .question, .help, .faq) { --c: var(--cu-text); }
+[dir] .md-typeset :is(.admonition, details):is(.tip, .hint, .important, .success, .check, .done) { --c: var(--ok); }
+[dir] .md-typeset :is(.admonition, details):is(.warning, .caution, .attention) { --c: var(--warn); }
+[dir] .md-typeset :is(.admonition, details):is(.danger, .error, .failure, .fail, .missing, .bug) { --c: var(--danger); }
+[dir] .md-typeset :is(.admonition, details):is(.example, .quote, .cite) { --c: var(--silk-dim); }
+
+/* ─── Images: the terminal recordings and the validation screenshots ─── */
+.md-typeset img[src$=".gif"],
+.md-typeset img[src$=".png"] {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+}
+.md-typeset img[src$=".gif"] { background: var(--term-bg); margin: 1.2rem 0; }
+
+/* ─── Footer ─── */
+.md-footer.esp-footer { background: var(--board); color: var(--silk-dim); border-top: 1px solid var(--rule); }
+.esp-pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.2rem;
+  padding: 1rem 1.6rem;
+}
+.esp-pager__link { display: flex; flex-direction: column; gap: .15rem; max-width: 48%; color: var(--silk-dim); }
+.esp-pager__link--next { margin-left: auto; text-align: right; }
+.esp-pager__dir {
+  font-family: var(--mono);
+  font-size: .56rem;
+  font-weight: 600;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+.esp-pager__link--prev .esp-pager__dir::before { content: "\2190  "; }
+.esp-pager__link--next .esp-pager__dir::after { content: "  \2192"; }
+.esp-pager__title { font-family: var(--mono); font-size: .8rem; font-weight: 600; color: var(--silk); }
+.esp-pager__link:hover .esp-pager__title,
+.esp-pager__link:focus-visible .esp-pager__title { color: var(--cu); }
+
+.esp-footer__meta { border-top: 1px solid var(--rule); }
+.esp-footer__inner {
+  display: flex;
+  justify-content: space-between;
+  gap: 2rem;
+  padding: 1.8rem 1.6rem 2.2rem;
+  font-size: .66rem;
+}
+.esp-footer__brand .esp-brand { margin: 0; }
+.esp-footer__brand p { margin: .7rem 0 0; max-width: 34rem; }
+.esp-footer__licence,
+.esp-footer__version { font-family: var(--mono); font-size: .66rem; }
+.esp-footer__version { margin-top: .3rem; }
+.esp-footer__cols { display: flex; gap: 3rem; }
+.esp-footer__cols > div { display: flex; flex-direction: column; }
+.esp-footer__head {
+  font-family: var(--mono);
+  font-size: .56rem;
+  font-weight: 600;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--silk-dim);
+  margin: 0 0 .4rem;
+}
+.esp-footer__cols a { padding: .2rem 0; color: var(--silk); }
+.esp-footer__cols a:hover,
+.esp-footer__cols a:focus-visible { color: var(--cu); }
+@media screen and (max-width: 44.984375em) {
+  .esp-footer__inner { flex-direction: column; padding: 1.4rem .8rem 1.8rem; }
+  .esp-pager { padding: .8rem; }
+}
+
+/* ─── Back to top, scrollbars, focus ─── */
+.md-top {
+  background: var(--mask-2);
+  color: var(--silk);
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  box-shadow: none;
+  font-family: var(--mono);
+}
+.md-top:hover,
+.md-top:focus { background: var(--mask-2); color: var(--cu); }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 0; }
+::-webkit-scrollbar-thumb:hover { background: var(--silk-dim); }
+
+:focus-visible { outline: 2px solid var(--cu); outline-offset: 2px; }
+
+/* ─── Home: a lead sentence, then what probe does, one cell per use ─── */
+.md-typeset .esp-lead { font-size: .95rem; line-height: 1.55; color: var(--silk); max-width: 46rem; }
+.md-typeset .esp-cases {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+  border-top: 1px solid var(--rule);
+  border-left: 1px solid var(--rule);
+  margin: 1.2rem 0 1.8rem;
+}
+.md-typeset .esp-case {
+  min-width: 0;
+  padding: .8rem 1rem 1rem;
+  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+.md-typeset .esp-case h3 { margin: 0 0 .35rem; font-size: .8rem; }
+.md-typeset .esp-case p { margin: 0 0 .6rem; font-size: .72rem; color: var(--silk-dim); }
+.md-typeset .esp-case pre { margin: 0 0 .6rem; }
+.md-typeset .esp-case pre > code { font-size: .64rem; padding: .55rem 2.4rem .55rem .7rem; }
+
+/* ─── Long lines: a command, its output or a usage line wraps at a space instead of hiding under a
+ * scroll bar, and the copy button never covers the text: every block keeps the button's width free
+ * on the right, and a block whose first line may run under the button (highlighted code, a table
+ * as first line: esp-scrolls) keeps a strip at its top for it on a phone, where such a block
+ * scrolls. On a phone a block wider than the screen shows a blue edge on the side that hides
+ * more. A usage synopsis of the CLI reference (esp-synopsis) has no copy button: it wraps with a
+ * deeper hanging indent. ─── */
+.md-typeset pre > code { padding-right: 2.6rem; }
+@media screen and (min-width: 45em) {
+  .md-typeset pre > code { white-space: pre-wrap; overflow-wrap: break-word; }
+}
+@media screen and (max-width: 44.984375em) {
+  .md-typeset .esp-scrolls:not(.no-copy) pre > code { padding-top: 2rem; }
+  .md-typeset pre > code {
+    background:
+      linear-gradient(to right, var(--mask-2) 45%, transparent) left center / 1.2rem 100% no-repeat local,
+      linear-gradient(to left, var(--mask-2) 45%, transparent) right center / 1.2rem 100% no-repeat local,
+      linear-gradient(to right, var(--cu-line), transparent) left center / .5rem 100% no-repeat scroll,
+      linear-gradient(to left, var(--cu-line), transparent) right center / .5rem 100% no-repeat scroll,
+      var(--mask-2);
+  }
+}
+.md-typeset .esp-synopsis pre > code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: calc(1rem + 4ch);
+  padding-right: 1rem;
+  text-indent: -4ch;
+}
+.md-typeset .esp-synopsis .esp-w { white-space: nowrap; }
+@media screen and (max-width: 44.984375em) {
+  .md-typeset .esp-synopsis pre > code { padding-left: calc(.8rem + 4ch); padding-right: .8rem; }
+}
+
+/* ─── An Espilon lab to try the page on ─── */
+[dir] .md-typeset .admonition.lab { --c: var(--cu-text); }
+
+/* ─── A French address that shows an English page ─── */
+.md-typeset .esp-fallback {
+  max-width: none;               /* the width of the text column, like the page under it */
+  margin: 0 0 1.2rem;
+  padding: .55rem .9rem;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--warn);
+  background: var(--mask-2);
+  font-size: .72rem;
+}
+
+/* ─── Recordings (assets/brand/recordings.js): a link to the full-size file, a still in its place
+ * while it is stopped, a stop / play button under it ─── */
+.md-typeset .esp-rec { display: block; width: auto; max-width: 100%; margin: 1.2rem 0; }
+.md-typeset .esp-rec img[src$=".gif"] { margin: 0; }
+.md-typeset .esp-rec__link { display: inline-block; max-width: 100%; }
+.md-typeset .esp-rec__link[hidden],
+.md-typeset .esp-rec__still[hidden] { display: none; }
+.md-typeset .esp-rec__still {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--rule);
+  background: var(--term-bg);
+}
+.md-typeset .esp-rec__caption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem 1.2rem;
+  align-items: baseline;
+  max-width: none;
+  margin: .35rem 0 0;
+  font-family: var(--mono);
+  font-size: .62rem;
+  font-style: normal;
+  text-align: left;
+}
+.md-typeset .esp-rec__toggle {
+  padding: .15rem 0;
+  font: inherit;
+  color: var(--cu-text);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--cu-line);
+  cursor: pointer;
+}
+.md-typeset .esp-rec__toggle:hover,
+.md-typeset .esp-rec__toggle:focus-visible { color: var(--cu-hover); border-bottom-color: currentColor; }
+.md-typeset .esp-rec__full { display: none; }
+@media screen and (max-width: 44.984375em) {
+  .md-typeset .esp-rec__full { display: inline; }
+}
+.md-typeset .esp-404-search { cursor: pointer; }
+
+@media print {
+  .md-header,
+  .md-footer { display: none; }
+}

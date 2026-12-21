@@ -1,0 +1,60 @@
+{#-
+  The Espilon header of probe.espilon.net, in place of Material's partials/header.html: the mark
+  and "Espilon / probe" on the left, the links of the Espilon sites next to it, then search, the
+  EN / FR switch and the light / dark switch. Below 60em the links move into the drawer
+  (partials/nav.html) and the drawer button opens it. No repository widget: it asks the GitHub API
+  for star counts on every page view, and the GitHub link is already in the bar.
+-#}
+{% set home = config.extra.homepage | d(nav.homepage.url, true) | url %}
+<header class="md-header md-header--shadow esp-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="{{ lang.t('header') }}">
+    <label class="md-header__button md-icon esp-header__drawer" for="__drawer" aria-label="{{ lang.t('nav') }}">
+      {% include ".icons/material/menu.svg" %}
+    </label>
+    <a href="{{ home }}" class="esp-brand" title="{{ config.site_name | e }}" aria-label="Espilon probe">
+      <img class="esp-brand__mark" src="{{ config.theme.logo | url }}" alt="" width="20" height="23">
+      <span class="esp-brand__org">Espilon</span>
+      <span class="esp-brand__sep" aria-hidden="true">/</span>
+      <span class="esp-brand__tool">probe</span>
+    </a>
+    <div class="esp-links">
+      <a href="{{ home }}" class="esp-links__link esp-links__link--current" aria-current="true">{{ "Documentation" if config.theme.language == "fr" else "Docs" }}</a>
+      {% for item in config.extra.espilon_links %}
+        <a href="{{ item.link }}" class="esp-links__link">{{ item.name }}</a>
+      {% endfor %}
+    </div>
+    {% if "material/search" in config.plugins %}
+      {% set search = config.plugins["material/search"] | attr("config") %}
+      {% if search.enabled %}
+        <label class="md-header__button md-icon esp-header__search" for="__search" aria-label="{{ lang.t('search.placeholder') }}">
+          {% include ".icons/material/magnify.svg" %}
+        </label>
+        {% include "partials/search.html" %}
+      {% endif %}
+    {% endif %}
+    {% if config.extra.alternate %}
+      {#- The 404 page has no page of its own: the i18n plugin leaves it the alternates of the last
+          page rendered, so it links to each language's home instead. -#}
+      {% set default_lang = config.plugins["i18n"].default_language %}
+      <div class="esp-lang" role="group" aria-label="{{ lang.t('select.language') }}">
+        {% for alt in config.extra.alternate %}
+          {% set current = alt.lang == config.theme.language %}
+          {% if page and page.file %}
+            {% set target = alt.link %}
+          {% else %}
+            {% set target = "/" if alt.lang == default_lang else "/" ~ alt.lang ~ "/" %}
+          {% endif %}
+          <a href="{{ target | url }}" hreflang="{{ alt.lang }}" lang="{{ alt.lang }}" title="{{ alt.name }}"
+             class="esp-lang__link{% if current %} esp-lang__link--current{% endif %}"
+             {%- if current %} aria-current="true"{% endif %}>{{ alt.lang | upper }}</a>
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% if config.theme.palette and not config.theme.palette is mapping %}
+      {% include "partials/palette.html" %}
+    {% endif %}
+    {% if not config.theme.palette is mapping %}
+      {% include "partials/javascripts/palette.html" %}
+    {% endif %}
+  </nav>
+</header>

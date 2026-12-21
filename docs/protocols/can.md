@@ -1,111 +1,150 @@
-# Protocol: CAN
+---
+description: "Sniff a CAN bus to pcap, send frames and replay captures, as candump, cansend and canplayer do."
+search_fr: bus CAN, trame, capture, rejouer, rejeu, automobile, diagnostic
+search:
+  boost: 6
+---
 
-**Status:** shape `packet`. Both backends work today: the `virtual` backend and the real
-`socketcan` backend (a Linux vcan loopback, or a real bus via a SocketCAN adapter).
+# CAN
 
-Read `../protocol-conventions.md` first. This doc specifies `protocols/can.py` and what a virtual
-backend must simulate; the same `probe can`/`sniff`/`inject`/`replay` commands drive the real
-`socketcan` backend unchanged.
+A CAN bus: sniff the traffic, send a frame, replay a capture. This is what you do with
+`candump`, `cansend` and `canplayer` against an ECU, an OBD-II port or a bench of nodes.
 
-## 1. What it models
+!!! lab "Try it on an Espilon lab"
+    The [CAN UDS Security Access](https://learn.espilon.net/learn/labs/lab-can-uds-unlock) lab on Espilon
+    Learn runs this protocol. Start the lab, then point `probe` at the port its panel shows. Against
+    the lab, the commands of this page run without `--backend` and `--target`.
 
-An operator on a CAN bus (SocketCAN, a USB-CAN adapter, `cansend`/`candump`, an OBD / UDS session
-against an ECU):
+    ```console
+    $ export ESP_PROBE=tcp://espilon.net:PORT
+    $ probe info
+    $ probe scan -t 2
+    $ probe sniff -w bus.pcap -t 10
+    $ probe can send 0x7df 02010c
+    ```
 
-- sniff the bus to a pcap,
-- inject a crafted frame,
-- replay captured frames,
-- send / dump with CAN-native sugar.
+    `PORT` is the number on the lab's panel. In PowerShell, the first line is:
 
-A CAN frame is a discrete, self-delimited bus unit (arbitration id + DLC), so the physical layer
-defines the boundary -> PACKET. The bridge is a byte mover. Higher-layer state (an ISO-TP transport,
-a UDS session / security-access state machine) is NOT in the client or the bridge; it lives in the
-target device model, exactly as it lives in a real ECU.
+    ```powershell
+    $env:ESP_PROBE="tcp://espilon.net:PORT"
+    ```
 
-Tradecraft mapping:
-
-| Real tool | probe verb |
+| Property | Value |
 |---|---|
-| `candump vcan0` | `probe sniff -w cap.pcap` / `probe can dump -w cap.pcap` |
-| `cansend vcan0 7E0#0210...` | `probe inject --hex ...` / `probe can send 7E0 0210...` |
-| replay a capture | `probe replay -r cap.pcap` |
+| Shape | `packet` |
+| Verbs | `scan`, `sniff`, `inject`, `replay`, and `can send` / `can dump` |
+| Real backend | [`socketcan`](../hardware/socketcan.md), any Linux CAN interface (`can0`, `vcan0`) |
+| Capture link type | 227, `LINKTYPE_CAN_SOCKETCAN`, dissected by tshark and Wireshark |
+| Reference | [`probe can`](../reference/cli/can.md), [core verbs](../reference/cli/core.md) |
 
-## 2. Shape and verb set
+## Sniff the bus
 
-Shape: PACKET. `capabilities.shape == "packet"`. All four core verbs apply, BOUNDED per
-`protocol-conventions.md` rule 4.
-
-Core verbs:
-
-| Core verb | CAN | Notes |
-|---|---|---|
-| `scan` | OFFERED | enumerate the arbitration ids seen on the bus |
-| `sniff` | OFFERED, BOUNDED | frames -> pcap; client enforces count / seconds / timeout |
-| `inject` | OFFERED | transmit one 16-byte SocketCAN frame |
-| `replay` | OFFERED | re-transmit captured frames; DLT-vs-session validated |
-
-No core verb is gated out.
-
-Protocol verbs (group `can`) are sugar over the core verbs, so the same behaviour runs against the
-virtual and `socketcan` backends:
-
-| CLI | maps to | args | returns |
-|---|---|---|---|
-| `probe can send` | `inject` | `id` (hex), `data` (hex) | `{ok}` |
-| `probe can dump` | `sniff` | `-w cap.pcap`, `count?`, `seconds?` | frame count |
-
-`can send <id> <data>` builds a 16-byte SocketCAN frame and injects it; `can dump -w` captures to a
-pcap. The CLI records that `send -> inject` and `dump -> sniff` so the verb gate applies to the
-sugar too.
-
-## 3. Frame codec
-
-`protocols/can.py` `encode_frame`/`decode_frame` is the classic-CAN codec shared by the client and
-the socketcan path (the dual-purpose proof). On-wire and in the pcap, a frame is the classic 16-byte
-SocketCAN `struct can_frame`, little-endian:
-
+```console
+$ probe --backend socketcan --target can0 scan -t 2
+$ probe --backend socketcan --target can0 sniff -w bus.pcap -t 10
+$ probe --backend socketcan --target can0 can dump -w bus.pcap -c 100
 ```
+
+`scan` lists the arbitration ids seen during its window. `sniff` and its CAN name `can dump` write
+every frame to a pcap and stop at `-c` frames, after `-t` seconds, or at the end of the default
+window ([Protocol conventions](../protocol-conventions.md#5-every-capture-is-bounded)).
+
+## Send a frame
+
+```console
+$ probe --backend socketcan --target can0 can send 0x7df 02010c
+$ probe --backend socketcan --target can0 can send 0x18db33f1 0201
+```
+
+`can send <id> <hex data>`: an id above `0x7ff` is sent as an extended (29-bit) frame, the data is
+up to 8 bytes. `probe inject --hex` sends a whole frame you built yourself, as the 16-byte
+SocketCAN structure:
+
+```text
 offset  size  field
-0       4     can_id      (arbitration id | EFF/RTR flag bits)
-4       1     dlc         (data length, 0..8)
+0       4     can_id   (id, plus 0x80000000 for an extended frame,
+                        little-endian)
+4       1     dlc      (data length, 0 to 8)
 5       3     padding
-8       8     data        (dlc bytes, zero-padded)
+8       8     data     (dlc bytes, zero-padded)
 ```
 
-- 11-bit (SFF) and 29-bit (EFF) ids; `CAN_EFF_FLAG` set for extended, `CAN_RTR_FLAG` for remote.
-- DLC is the 4-bit data length; classic CAN requires 0..8, and the codec rejects a larger value
-  rather than silently truncating.
-- `decode_frame` accepts exactly 16 bytes and refuses a buffer that is not a whole frame, rather
-  than reading past or truncating trailing bytes.
+A buffer that is not exactly one frame is refused; nothing is truncated.
 
-## 4. DLT and capture representation
+## Send, then catch the answer
 
-Captures use `DLT_CAN_SOCKETCAN` (227), so a pcap dissects as CAN in tshark/wireshark with no
-custom dissector. `replay` validates the capture's DLT against the active protocol and refuses a
-non-CAN pcap with `ProbeError` (rule 5).
+```console
+$ probe --backend socketcan --target can0 can send 0x7df 02010c
+$ probe --backend socketcan --target can0 can dump -w answer.pcap -c 20
+```
 
-## 5. What a virtual target must simulate
+The bridge keeps receiving between the two commands, so an answer that arrived right after the
+request is in the capture. Filter it in tshark: `tshark -r answer.pcap -Y "can.id == 0x7e8"`.
 
-A virtual target exposes a bus / ECU model:
+## Replay
 
-- a set of nodes emitting frames on given arbitration ids (the server pushes these as `FRAME`
-  during a `sniff`); `scan` reports which ids are active.
-- a receiver for `inject`/`replay`: a frame addressed to a node drives that node's state.
-- higher-layer behaviour (ISO-TP reassembly, a UDS session -> seed -> key -> DID exchange with its
-  negative-response codes and retry lockout) lives in the device model, not the CAN codec. A gated
-  value reaches the wire only after its unlocking exchange, delivered over the bus as the response.
+```console
+$ probe --backend socketcan --target can0 replay -r unlock.pcap
+```
 
-Same-commands-transfer note: the identical `probe can`/`sniff`/`inject`/`replay` commands run
-against the real `socketcan` backend (`probe-bridge --medium socketcan --endpoint vcan0`), which
-binds a `PF_CAN` raw socket and relays frames verbatim. The codec and CLI are unchanged; only the
-backend swaps. Because vcan is a kernel loopback, a workflow validated virtually transfers to a real
-bus with no hardware in between.
+`replay` sends every frame of the capture, in order. It refuses a pcap whose link type is not CAN
+(227), before sending anything. To replay only part of a capture, filter it first with tshark,
+asking for classic pcap (tshark writes pcapng by default, which probe refuses):
 
-## 6. Contract items touched
+```console
+$ tshark -r bus.pcap -Y "can.id == 0x7df" -F pcap -w unlock.pcap
+```
 
-- `Capabilities.shape` - CAN sets `shape="packet"`.
-- The shared `encode_frame`/`decode_frame` codec, used by both backends.
-- `replay` DLT-vs-session validation (must reject a non-227 pcap).
-- The sniff client-bound (rule 4).
-- No new Backend method and no new wire message type: `sniff`/`inject`/`replay` cover CAN; there is
-  no `op` group.
+## Byte order of CAN identifiers
+
+probe writes `can_id` in network byte order (big-endian), as link type 227 requires and as tshark
+and Wireshark read it. A probe older than 1.0 wrote it the other way: `replay` refuses such a
+capture when it recognises one, until you say how to read it:
+
+??? note "Migrating from probe 0.x: the byte order of CAN identifiers"
+    In a link type 227 capture, `can_id` is in network byte order (big-endian), as the link type
+    requires and as tshark, Wireshark and every other tool read it. probe writes it that way from
+    1.0.0rc1 on. **probe 0.x wrote it little-endian**, the order of the SocketCAN struct on the host:
+    tshark reads those captures with wrong identifiers, and replaying them as they are puts wrong
+    identifiers on the bus.
+
+    probe recognises such a capture by its frames. Each frame votes for the byte order in which it
+    reads as an ordinary data frame: written little-endian and read in network order, an 11-bit
+    identifier becomes a standard frame above 0x7FF (0x100 reads 0x10000), an error or remote frame
+    (0x7e8, 0x7df), or an extended identifier whose low 16 bits are zero (0x080, CANopen SYNC, reads
+    0x80000000). Error frames and remote frames that read as such in network order (`candump -e`, an
+    RTR with stray bytes) do not vote, and neither does a frame that reads the same both ways. When
+    more frames vote little-endian than network order, reading the capture warns and `replay` refuses
+    it (exit 2) and says what to do:
+
+    ```console
+    $ probe --backend socketcan --target can0 replay -r old.pcap --can-id-order le
+    ```
+
+    `--can-id-order le` reads the identifiers little-endian, `--can-id-order be` sends the capture as it
+    reads in network order, without the check. The check is evidence, not proof, though an 11-bit
+    identifier written little-endian always reads as one of the frames above. To read an old capture
+    with tshark: `tshark -o can.byte_swap:TRUE -r old.pcap`.
+
+    The other way round, **probe 0.x reading a 1.0 capture** does not know the order changed: it
+    replays it silently with byte-swapped identifiers. Update every client that replays CAN captures
+    to 1.0.
+
+    If you read probe's captures with your own code: from 1.0.0rc1 the 4 bytes of `can_id` in each
+    record are big-endian (`struct.unpack(">I", record[:4])`); in captures made with probe 0.x they are
+    little-endian. `espilon_probe.core.frame.read_pcap` returns the wire order for both, with
+    `can_id_order="le"` for the old ones.
+
+## What is not in the client
+
+ISO-TP reassembly, UDS sessions, seed and key: they are the target's behaviour, not the bus's.
+`probe` moves frames; the analysis is tshark's (it decodes ISO-TP and UDS), the logic is yours.
+Classic CAN only: CAN FD frames are not relayed.
+
+## From the tools you know
+
+| You would type | With probe |
+|---|---|
+| `candump -l can0` | `probe --backend socketcan --target can0 sniff -w bus.pcap -t 30` |
+| `cansend can0 7DF#02010C` | `probe --backend socketcan --target can0 can send 0x7df 02010c` |
+| `canplayer -I candump.log` | `probe --backend socketcan --target can0 replay -r bus.pcap` |

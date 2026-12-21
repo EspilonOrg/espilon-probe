@@ -21,22 +21,25 @@ closes the tunnel connection; it does NOT kill the daemon (that is the whole poi
 
 from __future__ import annotations
 
-from .serial import _ensure_bridge
+from .serial import _ensure_bridge, release_bridge
 from .virtual import VirtualBackend
 
 
 class CanBackend(VirtualBackend):
     _transport_label = "socketcan"
 
-    def __init__(self, target: str | None = None, baud: int = 115200):
+    def __init__(self, target: str | None = None, baud: int | None = None):
         # The tunnel target is not known until we discover/spawn the daemon (set in open()).
         super().__init__(target=None, baud=baud)
         self.endpoint = target or "vcan0"
 
     def open(self) -> None:
-        port = _ensure_bridge("socketcan", self.endpoint, self.baud)   # reuse serial.py's rendezvous
+        port, self.token = _ensure_bridge("socketcan", self.endpoint, self.baud)   # reuse serial.py's rendezvous
         self.target = f"tcp://127.0.0.1:{port}"
         super().open()
+
+    def release(self) -> bool:
+        return release_bridge("socketcan", self.endpoint)
 
     # close() is inherited from VirtualBackend: it closes ONLY the tunnel connection. The daemon is
     # persistent and retires on its own idle timeout / medium EOF; we deliberately do not kill it.

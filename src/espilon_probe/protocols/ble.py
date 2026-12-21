@@ -16,6 +16,7 @@ import struct
 
 from ..core.backend import Backend
 from ..core.errors import ProbeError
+from ..core.render import safe_text as _safe_text
 
 PROTOCOL = "ble"
 PCAP_DLT = 256          # LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR
@@ -84,7 +85,7 @@ def _result(backend: Backend, verb: str, **kwargs) -> dict:
     if res is None:
         raise ProbeError(f"backend returned a null result for {verb}")
     if not isinstance(res, dict):
-        raise ProbeError(f"backend returned a non-object result for {verb}: {res!r}")
+        raise ProbeError(f"backend returned a non-object result for {verb}: '{_safe_text(res, limit=80)}'")
     return res
 
 

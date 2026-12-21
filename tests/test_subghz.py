@@ -281,3 +281,68 @@ def test_sniff_refuses_when_bridge_omits_pcap_dlt(tmp_path, capsys):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# --- a hostile meta.bands: a clean refusal, never a crash nor an unfiltered list -------------------
+
+def _scan_band(meta, capsys, rows=(), caps=None):
+    caps = caps if caps is not None else {**SUBGHZ_CAPS_BANDS, "meta": meta}
+
+    def respond(msg):
+        if msg.get("t") == wire.SCAN:
+            return {"t": wire.SCAN_RESULT, "items": list(rows)}
+        return wire.error("unhandled")
+
+    srv, port = serve_mock(caps, respond)
+    try:
+        try:
+            out = _run(["scan", "--band", "433"], port, capsys)
+        except SystemExit as e:
+            return e.code, str(e) + capsys.readouterr().err
+        return 0, out
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+_GOOD = {"name": "433", "lo": 433050000, "hi": 434790000}
+
+
+@pytest.mark.parametrize("bands, says", [
+    ("433", "malformed meta.bands"),
+    ({"433": _GOOD}, "malformed meta.bands"),
+    (["433"], "malformed band"),
+    ([None, _GOOD], "malformed band"),
+    ([{"lo": 1, "hi": 2}], "malformed band"),
+    ([{"name": True}], "malformed band"),
+    ([{"name": "433", "lo": "a", "hi": 434790000}], "no usable range"),
+    ([{"name": "433", "lo": True, "hi": 434790000}], "no usable range"),
+    ([{"name": "433"}], "lo absent, hi absent"),
+    ([{"name": "433", "lo": 434790000, "hi": 433050000}], "no usable range"),
+])
+def test_hostile_meta_bands_is_a_clean_error(bands, says, capsys):
+    code, text = _scan_band({"bands": bands}, capsys, rows=[{"name": "fob", "freq": 433920000}])
+    assert code != 0, "a band filter that cannot be applied returned rows as if it had"
+    assert says in text, text
+    assert "has no attribute" not in text and "not supported between" not in text, text
+    assert "internal error" not in text, text
+
+
+@pytest.mark.parametrize("meta", ["str", [1], None, 7])
+def test_non_object_meta_advertises_no_band(meta, capsys):
+    code, text = _scan_band(meta, capsys)
+    assert code == 2 and "unknown sub-GHz band" in text and "none advertised" in text, text
+
+
+def test_non_object_capabilities_is_refused_at_the_handshake(capsys):
+    code, text = _scan_band(None, capsys, caps="not-an-object")
+    assert code != 0 and "malformed capabilities" in text, text
+    assert "has no attribute" not in text, text
+
+
+def test_a_row_without_a_numeric_freq_is_not_dropped(capsys):
+    rows = [{"name": "in", "freq": 433920000}, {"name": "out", "freq": 868300000},
+            {"name": "unplaced", "freq": "433.92M"}, {"name": "nofreq"}]
+    code, out = _scan_band({"bands": [_GOOD]}, capsys, rows=rows)
+    assert code == 0, out
+    assert "in" in out.split() and "unplaced" in out and "nofreq" in out and "out" not in out.split()

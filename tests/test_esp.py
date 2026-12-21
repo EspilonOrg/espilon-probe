@@ -135,7 +135,7 @@ def test_cli_summary_redacts_read_protected_block(capsys):
     assert "SECURE_BOOT_EN = 0x1  (wp)" in out
     assert "key0" in out and "aabb" in out                 # readable block shows its digest
     assert "[read-protected]" in out                        # key1 is redacted
-    assert "flash_encryption=True" in out and "secure_boot=True" in out
+    assert "flash_encryption=true" in out and "secure_boot=true" in out
 
 
 def test_cli_read_flash_marks_opaque(capsys):

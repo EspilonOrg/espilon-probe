@@ -1,0 +1,44 @@
+
+=== variante A : SupplementaryGroups=dialout, unite transitoire probe-bridge-c6check-A
+Running as unit: probe-bridge-c6check-A.service
+--- systemctl show
+NRestarts=0
+DevicePolicy=auto
+DynamicUser=yes
+SupplementaryGroups=dialout
+PrivateDevices=no
+ProtectClock=no
+ActiveState=activating
+SubState=auto-restart
+--- journalctl -n 5
+Started probe-bridge-c6check-A.service - probe-bridge c6 check A (transitoire).
+probe-bridge: cannot open serial endpoint '/dev/ttyACM0': [Errno 13] Permission denied: '/dev/ttyACM0'
+probe-bridge-c6check-A.service: Main process exited, code=exited, status=1/FAILURE
+probe-bridge-c6check-A.service: Failed with result 'exit-code'.
+--- journalctl complet de la variante
+Started probe-bridge-c6check-A.service - probe-bridge c6 check A (transitoire).
+probe-bridge: cannot open serial endpoint '/dev/ttyACM0': [Errno 13] Permission denied: '/dev/ttyACM0'
+probe-bridge-c6check-A.service: Main process exited, code=exited, status=1/FAILURE
+probe-bridge-c6check-A.service: Failed with result 'exit-code'.
+--- apres nettoyage : inactive / 0 unite(s) restante(s)
+
+=== variante B : SupplementaryGroups=plugdev, unite transitoire probe-bridge-c6check-B
+Running as unit: probe-bridge-c6check-B.service
+--- systemctl show
+NRestarts=0
+DevicePolicy=auto
+DynamicUser=yes
+SupplementaryGroups=plugdev
+PrivateDevices=no
+ProtectClock=no
+ActiveState=active
+SubState=running
+--- journalctl -n 5
+Started probe-bridge-c6check-B.service - probe-bridge c6 check B (transitoire).
+PROBE_BRIDGE_LISTENING 41000
+--- journalctl complet de la variante
+Started probe-bridge-c6check-B.service - probe-bridge c6 check B (transitoire).
+PROBE_BRIDGE_LISTENING 41000
+--- apres nettoyage : inactive / 0 unite(s) restante(s)
+
+=== fin root : aucune unite probe-bridge-c6check restante : 0

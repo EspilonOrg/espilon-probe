@@ -1,0 +1,66 @@
+Script started on 2026-12-19 22:12:24+01:00 [COMMAND="p6/hci/runbook-A-C6-H11.sh" <not executed on terminal>]
+
+### H11pre état du lien et annonce de la C6
+$ lien
+Device [masked] not available
+rc=0 t=0.06
+$ annonce
+[filtre: 3 ligne(s) d'autres appareils masquee(s)]
+1
+rc=0 t=6.48
+
+### H11a lien tenu par le daemon (ESPILON_PROBE_BRIDGE_IDLE=600)
+$ probe --backend hci --target probe-gatt gatt read 0x000f
+pilot-1
+rc=0 t=1.97
+$ lien
+	Paired: no
+	Connected: yes
+rc=0 t=0.05
+
+>>>>>>>>>> PRÉSIDENT : DÉBRANCHEZ MAINTENANT le câble USB de la C6 (la carte s'éteint). Ne rebranchez pas encore. <<<<<<<<<<
+
+usb absent a 21:18:41
+
+### H11b lecture carte débranchée : attendu rc 1, une ligne claire, moins de 30 s
+$ probe --backend hci --target probe-gatt gatt read 0x000f
+probe: op 'gatt.read' failed: no advertising BLE peripheral named 'probe-gatt' found
+rc=1 t=8.17
+
+>>>>>>>>>> PRÉSIDENT : REBRANCHEZ MAINTENANT le câble USB de la C6, sur le même port. <<<<<<<<<<
+
+usb present a 21:24:40
+
+### H11c lecture après rebranchement : attendu pilot-1 (reconnexion à la commande suivante)
+$ probe --backend hci --target probe-gatt gatt read 0x000f
+pilot-1
+rc=0 t=1.79
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+rc=0 t=1.27
+
+>>>>>>>>>> PRÉSIDENT : C'est fini pour H11, ne touchez plus à rien. <<<<<<<<<<
+
+
+### H11fin arrêt de mes daemons, état du lien, annonce
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=1068430 (PID exact du rendez-vous)
+pid 1068430 retire
+rc=0 t=2.81
+$ stop_d serial /dev/serial/by-id/[masked]
+# arrêt du daemon serial '/dev/serial/by-id/[masked]' pid=1108449 (PID exact du rendez-vous)
+pid 1108449 retire
+rc=0 t=0.16
+$ lien
+	Paired: no
+	Connected: no
+rc=0 t=0.05
+$ annonce
+[filtre: 3 ligne(s) d'autres appareils masquee(s)]
+1
+rc=0 t=6.28
+$ stop_d hci any
+# arrêt du daemon hci 'any' pid=1108588 (PID exact du rendez-vous)
+pid 1108588 retire
+rc=0 t=0.16
+
+Script done on 2026-12-19 22:24:56+01:00 [COMMAND_EXIT_CODE="0"]

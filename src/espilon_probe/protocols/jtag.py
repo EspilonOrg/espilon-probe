@@ -1,6 +1,6 @@
 """JTAG protocol: TAP transactions + the `jtag` verb group, routed through Backend.op.
 
-Shape: TRANSACTION/REGISTER (see docs/protocols/jtag.md). JTAG is a TAP state machine driven
+Shape: TRANSACTION/REGISTER (see docs/design/protocols/jtag.md). JTAG is a TAP state machine driven
 by request/response transactions, not a packet stream you sniff. So `sniff`/`inject`/`replay`
 are GATED OUT (the protocol advertises only ["scan", "jtag"] and the CLI capability gate
 refuses the rest cleanly). `scan` is repurposed as scan-chain / IDCODE enumeration.
@@ -27,6 +27,7 @@ from ..core.errors import ProbeError
 from ..core.fields import as_int, as_int_list
 from ..core.frame import DLT_USER_PROBE_JTAG, PcapWriter
 from ..core.wire import Frame
+from ..core.render import safe_text as _safe_text
 
 PROTOCOL = "jtag"
 VERBS = ["scan", "jtag"]
@@ -38,7 +39,7 @@ DUMP_MAX_BYTES = 16 * 1024 * 1024
 _READ_CHUNK_WORDS = 256                 # words per jtag.read in the dump loop (1 KiB)
 WORD_BYTES = 4
 
-# transaction pcap op codes (docs/protocols/jtag.md section 4)
+# transaction pcap op codes (docs/design/protocols/jtag.md section 4)
 _OP_SCAN_CHAIN = 1
 _OP_IDCODE = 2
 _OP_HALT = 3
@@ -61,7 +62,7 @@ def _result(backend: Backend, verb: str, **kwargs) -> dict:
     if res is None:
         raise ProbeError(f"backend returned a null result for {verb}")
     if not isinstance(res, dict):
-        raise ProbeError(f"backend returned a non-object result for {verb}: {res!r}")
+        raise ProbeError(f"backend returned a non-object result for {verb}: '{_safe_text(res, limit=80)}'")
     return res
 
 
@@ -82,7 +83,7 @@ def taps(backend: Backend) -> list[dict]:
     if raw_taps is None:
         raw_taps = []
     if not isinstance(raw_taps, list):
-        raise ProbeError(f"backend returned non-list taps {raw_taps!r}")
+        raise ProbeError(f"backend returned non-list taps '{_safe_text(raw_taps, limit=80)}'")
     out: list[dict] = []
     for tap in raw_taps:
         if not isinstance(tap, dict):

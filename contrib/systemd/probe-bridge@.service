@@ -1,0 +1,119 @@
+# probe-bridge as a service: one instance per medium, named after its settings file.
+#
+# The instance name picks /etc/probe-bridge/<instance>.env. For a USB serial adapter:
+#
+#   sudo useradd --system --no-create-home --shell /usr/sbin/nologin --groups dialout probe
+#   sudo install -m 0644 probe-bridge@.service /etc/systemd/system/
+#   sudo mkdir -p /etc/probe-bridge
+#   printf 'MEDIUM=serial\nENDPOINT=/dev/ttyUSB0\nBAUD=115200\n' | sudo tee /etc/probe-bridge/uart0.env
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now probe-bridge@uart0
+#   journalctl -u probe-bridge@uart0
+#
+# Keys of the .env file (systemd's own format, read by EnvironmentFile=):
+#   MEDIUM      serial | socketcan | hci | ftdi                          (required)
+#   ENDPOINT    /dev/ttyUSB0, can0, a BLE address, ftdi://...            (required)
+#   LISTEN      host:port, default 127.0.0.1:41000
+#   BAUD        line rate of a serial medium, default 115200
+#   EXTRA_ARGS  more probe-bridge options, split on spaces
+#
+# SECURITY. The probe wire has no authentication and no encryption: whoever reaches the port drives
+# the medium. Keep LISTEN on loopback and reach it from your workstation through a tunnel:
+#
+#   ssh -N -L 41000:127.0.0.1:41000 <this-host>
+#   probe --backend virtual --target tcp://127.0.0.1:41000 info
+#
+# probe-bridge refuses a non-loopback LISTEN unless EXTRA_ARGS carries --allow-remote; add it only
+# on a network you control end to end.
+#
+# ExecStart assumes `pip install espilon-probe` put probe-bridge in /usr/local/bin. For a virtual
+# environment, override it (`systemctl edit probe-bridge@.service`) with the venv's path.
+#
+# Checking that the service reaches the device (here an ESP32-C6 on its USB-Serial/JTAG port):
+#
+#   printf 'MEDIUM=serial\nENDPOINT=/dev/ttyACM0\n' | sudo tee /etc/probe-bridge/c6.env
+#   sudo systemctl start probe-bridge@c6
+#   systemctl show -p DevicePolicy -p DeviceAllow probe-bridge@c6
+#       expected: DevicePolicy=auto and an empty DeviceAllow= (no device ACL: every device node
+#       the user may open stays open; an implied DeviceAllow would close all the others)
+#   journalctl -u probe-bridge@c6 -n 5 --no-pager
+#       expected: PROBE_BRIDGE_LISTENING 41000, and no "Permission denied" nor
+#       "Operation not permitted"
+#   probe --backend virtual --target tcp://127.0.0.1:41000 uart read -t 3
+#       expected: what the running firmware prints in those 3 s, or "nothing received" (exit 0)
+#       from a quiet one. Do not reset the board to see its boot log here: a USB-Serial/JTAG
+#       chip re-enumerates on reset, the bridge exits 1 (the read in progress ends "connection
+#       closed", exit 1) and the service only serves again 5 s later, after the boot log is over.
+#       For the boot log, wire a USB-UART adapter to the chip's UART0 pins (its port stays up
+#       across a reset) and serve that adapter instead.
+
+[Unit]
+Description=probe-bridge %i (probe wire relay)
+Documentation=https://github.com/EspilonOrg/espilon-probe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Defaults first: the instance file overrides them.
+Environment=LISTEN=127.0.0.1:41000 BAUD=115200 EXTRA_ARGS=
+EnvironmentFile=/etc/probe-bridge/%i.env
+# --idle-timeout 0: a service does not retire when nobody is connected.
+ExecStart=/usr/local/bin/probe-bridge --medium ${MEDIUM} --endpoint ${ENDPOINT} --listen ${LISTEN} --baud ${BAUD} --idle-timeout 0 $EXTRA_ARGS
+# A device that goes away (unplugged, a USB-Serial/JTAG chip re-enumerating on reset) makes the
+# bridge exit 1 ("went away"): on-failure starts it again every RestartSec until the device is back
+# (each start without it fails in one line, under the default start limit). A stop, an idle
+# retirement or a lock taken by another bridge exits 0 and is not restarted.
+Restart=on-failure
+RestartSec=5
+
+# Unprivileged. dialout opens serial adapters; for an FT232H add plugdev (or the group your udev
+# rule gives the USB device), for hci the group your BlueZ D-Bus policy allows (often bluetooth).
+User=probe
+Group=probe
+SupplementaryGroups=dialout
+
+# Hardening. Devices stay visible: the medium is a device. So no option that sets a device ACL:
+# PrivateDevices=, DevicePolicy=closed|strict, DeviceAllow=, and ProtectClock=, which implies
+# DeviceAllow=char-rtc and would then deny /dev/ttyUSB*, /dev/ttyACM* and /dev/bus/usb (EPERM).
+# The clock stays protected anyway: the empty capability set below removes CAP_SYS_TIME.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+# A serial bridge locks its device in /tmp/espilon-probe-<uid>-locks, and every instance must meet
+# the others there: two instances on one device (uart0.env and board.env both naming /dev/ttyUSB0)
+# would otherwise both serve it. PrivateTmp= alone gives each instance its own /tmp, and the host's
+# shared /tmp would let any local account create the probe user's lock directory first (its uid is
+# public) and keep every instance from starting. So the instances share one /tmp of their own:
+# /run/probe-bridge, which systemd creates as root, owned by probe, mode 0700, kept across
+# restarts (/run is emptied at boot), and bound on /tmp in each instance's namespace. No other
+# account can create or enter it. A second instance on a device the first serves refuses to start
+# (exit 1, "already served by a probe-bridge started by hand or as a service") and Restart= retries
+# it every RestartSec until the first one stops. /var/tmp stays private per instance. Your own
+# `probe --backend serial` has its own directory (another uid, the host's /tmp) and does not meet
+# these locks: reach this service with `--target tcp://...`, never start a local serial bridge on
+# the device it holds.
+PrivateTmp=yes
+RuntimeDirectory=probe-bridge
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+BindPaths=/run/probe-bridge:/tmp
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# TCP for the wire, UNIX for D-Bus (hci), CAN for socketcan, NETLINK for interface and USB lookups.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_CAN AF_NETLINK
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

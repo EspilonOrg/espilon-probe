@@ -1,0 +1,4 @@
+# title: probe-bridge refuses to listen beyond loopback without --allow-remote
+$ probe-bridge --medium serial --endpoint /dev/ttyUSB0 --listen 0.0.0.0:41000
+$ echo "exit status $?"
+pause 1

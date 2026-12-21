@@ -69,12 +69,12 @@ def test_gatt_unsupported_exits_clean():
 
 
 def test_can_send_gates_on_inject():
-    # A protocol that does not advertise inject must refuse `can send` cleanly.
+    # A protocol that does not advertise inject must refuse `can send` cleanly, by that name.
     srv, port = serve_mock(_caps(["scan"], protocol="can"), gatt_respond({"value": "x"}))
     try:
         with pytest.raises(SystemExit) as ei:
             _run(["can", "send", "0x123", "01"], port)
-        assert "'inject' is not supported on protocol 'can'" in str(ei.value)
+        assert "'can send' is not supported on protocol 'can'" in str(ei.value)
     finally:
         srv.shutdown()
         srv.server_close()

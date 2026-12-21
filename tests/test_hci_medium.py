@@ -313,3 +313,102 @@ def test_run_timeout_drains_the_cancelled_task(fake_bleak):
         assert fut.result(timeout=2.0) == []
     finally:
         m.close()
+
+
+# --- bleak 3.x: ATT errors arrive as BleakGATTProtocolError(.code) --------------------------------
+
+def _bleak3_error_class():
+    """A stand-in for bleak>=3.0's BleakGATTProtocolError: the class name and module bleak uses,
+    the ATT code in args[0], read back through the `.code` property (an IntEnum in bleak)."""
+    import enum
+
+    class BleakGATTProtocolErrorCode(enum.IntEnum):
+        READ_NOT_PERMITTED = 0x02
+        WRITE_NOT_PERMITTED = 0x03
+        INVALID_ATTRIBUTE_VALUE_LENGTH = 0x0D
+
+    class BleakError(Exception):
+        pass
+
+    class BleakGATTProtocolError(BleakError):
+        def __init__(self, error_code):
+            super().__init__(error_code, "GATT Protocol Error")
+
+        @property
+        def code(self):
+            return BleakGATTProtocolErrorCode(self.args[0])
+
+    for cls in (BleakError, BleakGATTProtocolError):
+        cls.__module__ = "bleak.exc"
+    return BleakGATTProtocolError, BleakGATTProtocolErrorCode
+
+
+def test_att_code_reads_bleak3_protocol_errors():
+    err_cls, codes = _bleak3_error_class()
+    assert hci._att_code(err_cls(codes.READ_NOT_PERMITTED), is_write=False) == 0x02
+    assert hci._att_code(err_cls(codes.WRITE_NOT_PERMITTED), is_write=True) == 0x03
+    assert hci._att_code(err_cls(codes.INVALID_ATTRIBUTE_VALUE_LENGTH), is_write=True) == 0x0D
+    # a subclass is still bleak's error
+    sub = type("Sub", (err_cls,), {})
+    assert hci._att_code(sub(codes.READ_NOT_PERMITTED), is_write=False) == 0x02
+
+
+def test_att_code_keeps_the_older_dbus_path():
+    assert hci._att_code(_DBusErr("org.bluez.Error.NotPermitted"), is_write=False) == 0x02
+
+
+def test_att_code_refuses_lookalikes_and_odd_codes():
+    class NotBleak(Exception):                  # a `.code` on an unrelated exception
+        code = 0x02
+    assert hci._att_code(NotBleak(), is_write=False) is None
+    err_cls, _ = _bleak3_error_class()
+    fake_module = type("BleakGATTProtocolError", (Exception,), {"code": 0x02})
+    fake_module.__module__ = "somewhere.else"     # same name, not bleak's
+    assert hci._att_code(fake_module(), is_write=False) is None
+
+    class Odd(err_cls):
+        def __init__(self, code):
+            Exception.__init__(self, code)
+
+        @property
+        def code(self):
+            return self.args[0]
+    for bad in (0, 0x100, True, "2", None, -1):
+        assert hci._att_code(Odd(bad), is_write=False) is None, bad
+
+    class Broken(err_cls):
+        @property
+        def code(self):
+            raise ValueError("no code")
+    assert hci._att_code(Broken(2), is_write=False) is None
+
+
+def test_the_hci_extra_has_a_floor_and_ci_runs_it_and_the_newest_bleak():
+    """No ceiling on bleak (it made pip refuse newer environments): instead the CI `bleak` job runs
+    the real-bleak contract on the floor itself and on the newest release, never skipped."""
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parent.parent
+    text = (root / "pyproject.toml").read_text(encoding="utf-8")
+    (spec,) = re.findall(r'^hci = \["bleak([^"]*)"\]', text, flags=re.M)
+    floor = re.fullmatch(r">=(\d+\.\d+)", spec)
+    assert floor, f"[hci] must be a bare floor, got bleak{spec}"
+    ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    job = ci.split("\n  bleak:\n", 1)[1].split("\n  package:\n", 1)[0]
+    assert f'bleak: "bleak=={floor.group(1)}.*"' in job          # the floor itself
+    assert 'bleak: "bleak"' in job                                # the newest, unpinned
+    assert 'pip install --upgrade "$BLEAK_SPEC"' in job
+    assert 'PROBE_REQUIRE_BLEAK: "1"' in job and "tests/test_bleak_contract.py" in job
+
+
+def test_gatt_enum_is_sorted_by_handle_whatever_the_service_order(fake_bleak, monkeypatch):
+    shuffled = [_FakeService([_FakeChar(0x0014, "c", ["read"])]),
+                _FakeService([_FakeChar(0x000f, "a", ["write"]), _FakeChar(0x0007, "s", ["indicate"])]),
+                _FakeService([_FakeChar(0x0011, "b", ["read"])])]
+    monkeypatch.setattr(_FakeClient, "services", property(lambda self: shuffled))
+    m = _open("68:09:47:86:21:6A")
+    try:
+        chars = m.op("gatt.enum", {})["characteristics"]
+    finally:
+        m.close()
+    assert [c["handle"] for c in chars] == [0x0007, 0x000f, 0x0011, 0x0014]

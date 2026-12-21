@@ -5,7 +5,7 @@ onto a pty master by the real-side adapter. Because both terminations run identi
 difference the harness observes is a TRANSPORT difference, which is exactly what the conformance
 diff is there to catch.
 
-Deliberately minimal (docs/protocols/uart.md): a boot banner, a prompt, a few stateless commands,
+Deliberately minimal (docs/design/protocols/uart.md): a boot banner, a prompt, a few stateless commands,
 per-byte echo, and a real CR-terminated line discipline (Enter is CR, 0x0d - what a terminal and
 probe's default `--eol cr` send; see `feed`). The full kit `Console` reference model (author-declared handlers, the `garble`
 baud model, `emit`/`payload` flag staging, `assert_clean` idle-surface audit) and the

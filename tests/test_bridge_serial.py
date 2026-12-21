@@ -6,13 +6,18 @@ half-duplex pump, and the persistent RX buffer that captures device output betwe
 """
 
 import os
-import pty
+try:
+    import pty
+except ImportError:          # no pty off POSIX: the tests that need one are marked
+    pty = None
 import threading
 import time
 
 from espilon_probe.backends.virtual import VirtualBackend
 from espilon_probe.bridges.media.serial import SerialMedium
 from espilon_probe.bridges.server import BridgeServer
+
+from _host import needs_pty
 
 
 def _serve(medium):
@@ -62,6 +67,41 @@ def test_bridge_advertises_truthful_stream_caps():
     assert "uart" in caps["verbs"]
 
 
+def test_spawn_daemon_surfaces_child_stderr_reason(monkeypatch, tmp_path):
+    # A child daemon that dies before announcing (a missing [ftdi] extra, an unimplemented medium)
+    # prints its actionable reason to stderr. The launcher must capture that line and surface it, so
+    # the operator sees the FIX and not just "exited before announcing (code 1)". NEGATIVE test for
+    # the discarded-hint fix: without capturing stderr, the raised error omits the reason.
+    from espilon_probe.backends import serial as serialbk
+
+    reason = ("probe-bridge: the ftdi SPI medium needs the optional [ftdi] extra: "
+              "pip install 'espilon-probe[ftdi]'")
+
+    class _FakePopen:
+        def __init__(self, cmd, stdout=None, stderr=None, stdin=None,
+                     start_new_session=None, env=None, **windows_flags):
+            stderr.write((reason + "\n").encode())     # the child's real failure line
+            stderr.flush()
+            self.returncode = 1                        # died before announcing
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            pass
+
+    monkeypatch.setattr(serialbk.subprocess, "Popen", _FakePopen)
+    info_path = str(tmp_path / "rendezvous.json")
+    try:
+        serialbk._spawn_daemon("ftdi-spi", "ftdi://ftdi:232h/1", 115200, info_path)
+        raise AssertionError("spawn should have failed for a child that exited before announcing")
+    except RuntimeError as e:
+        # The actionable line reached the operator, first, then which bridge said it.
+        assert str(e) == ("the ftdi SPI medium needs the optional [ftdi] extra: pip install "
+                          "'espilon-probe[ftdi]' (the ftdi-spi bridge for 'ftdi://ftdi:232h/1' "
+                          "exited, code 1)"), str(e)
+
+
 def test_rx_buffer_is_bounded_and_counts_drops(monkeypatch):
     # The background reader appends device output independent of any client; a chatty device on an
     # un-drained daemon must NOT grow the buffer without bound. Drop-OLDEST keeps the newest cap bytes
@@ -76,6 +116,7 @@ def test_rx_buffer_is_bounded_and_counts_drops(monkeypatch):
     assert m.caps()["meta"]["rx_dropped"] == 4    # and the loss is observable to a client
 
 
+@needs_pty
 def test_bridge_handshake_reports_uart_stream_over_pty():
     master, slave_path, device = _pty_with_device()
     medium = SerialMedium(slave_path)
@@ -92,6 +133,7 @@ def test_bridge_handshake_reports_uart_stream_over_pty():
         os.close(master)
 
 
+@needs_pty
 def test_bridge_stream_roundtrip_and_cross_connection_persistence():
     # A persistent bridge holds the pty slave open, so a response emitted after the write
     # connection closed survives to the next read connection (docs/01 section 4).

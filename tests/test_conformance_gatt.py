@@ -5,7 +5,7 @@ _serve_op reaping / relay-refusal discipline.
 virtual GATT bridge (GattServer behind GattOpMedium over BridgeServer._serve_op) through the real
 `probe` CLI, one short-lived connection per verb, and asserts the tape's per-step exit / stdout /
 stderr oracle. It needs NO bleak, NO BlueZ, NO hardware - BLE has no software loopback, so the real
-AX201<->ESP32 diff is a gated spot-check, deliberately NOT run here (docs/protocols/ble-gatt.md
+AX201<->ESP32 diff is a gated spot-check, deliberately NOT run here (docs/design/ble-gatt.md
 sections 0.3, 4.6).
 
 The reaping tests mirror tests/test_bridge_reaping.py for the new transaction serve path: an op client
@@ -58,7 +58,7 @@ def test_gatt_smoke_tape_exit_codes_and_att_errors():
 
 def test_gatt_verbs_gate_out_sniff_over_shipped_client():
     # The medium advertises verbs=["scan","gatt"] only; a central is not a sniffer. The client's
-    # capability gate must refuse `sniff` cleanly (docs/protocols/ble-gatt.md section 6).
+    # capability gate must refuse `sniff` cleanly (docs/design/ble-gatt.md section 6).
     with VirtualGattBridge(GattServer()) as v:
         with VirtualBackend(v.target) as b:
             caps = b.capabilities()

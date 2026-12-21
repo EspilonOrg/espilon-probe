@@ -9,16 +9,24 @@ client EOF, not by inactivity. It also clamps an attacker-supplied SNIFF window 
 """
 
 import os
-import pty
+try:
+    import pty
+except ImportError:          # no pty off POSIX: the tests that need one are marked
+    pty = None
 import socket
 import threading
 import time
-import tty
+try:
+    import tty
+except ImportError:          # no tty off POSIX: the tests that need one are marked
+    tty = None
 
 from espilon_probe.backends.virtual import VirtualBackend
 from espilon_probe.bridges.media.serial import SerialMedium
 from espilon_probe.bridges.server import BridgeServer
 from espilon_probe.core import wire
+
+from _host import needs_pty
 
 
 def _echo_pty():
@@ -54,6 +62,7 @@ def _serve(medium, control_timeout=0.5, idle_timeout=None):
     return server, port
 
 
+@needs_pty
 def test_dead_no_hello_connection_is_reaped_then_a_live_client_serves():
     # The core BLOCKER repro (t_nohello/t_wedge): a peer connects and sends 0 bytes, wedging the
     # single-serving daemon. It must be reaped within the control deadline so a concurrent legitimate
@@ -78,6 +87,7 @@ def test_dead_no_hello_connection_is_reaped_then_a_live_client_serves():
         os.close(master)
 
 
+@needs_pty
 def test_idle_timeout_fires_even_after_a_dead_connection():
     # The exact wedge the reviewer flagged: a dead connection must not stop `idle_timeout` from ever
     # firing. Previously the blocking HELLO read never returned, so the daemon never retired.
@@ -167,6 +177,7 @@ def _silent_then_emit_pty(quiet_for, message):
     return master, slave_path
 
 
+@needs_pty
 def test_attached_idle_console_is_not_reaped():
     # The exemption: an ATTACHED interactive console can legitimately sit with NO bytes far longer
     # than the control deadline (user reading output, not typing). It must NOT be reaped. The device
@@ -188,18 +199,19 @@ def test_attached_idle_console_is_not_reaped():
 
 def test_sniff_seconds_is_clamped_server_side():
     # Fix 3: a hostile SNIFF `seconds` (e.g. 1e9) must be clamped to the server ceiling, whatever the
-    # wire value, so take_frames cannot be pinned for effectively forever. We assert the deadline the
-    # server hands take_frames is bounded by the ceiling.
+    # wire value, so take_frames cannot be pinned for effectively forever. The window is served in
+    # slices (tests/test_packet_sniff_streaming.py); every deadline handed to take_frames stays
+    # inside the clamped window, and the window itself is the ceiling, not ~1e9 seconds.
     from espilon_probe.bridges import server as srv_mod
 
-    seen = {}
+    seen = []
 
     class _Medium:
         shape = "packet"
 
         def take_frames(self, count, deadline):
-            seen["deadline"] = deadline
-            return []
+            seen.append(deadline)
+            raise RuntimeError("stop after the first slice")
 
     server = BridgeServer(_Medium(), host="127.0.0.1", port=0)
 
@@ -212,5 +224,5 @@ def test_sniff_seconds_is_clamped_server_side():
 
     before = time.monotonic()
     server._packet_sniff(_W(), {"t": wire.SNIFF, "seconds": 1e9})
-    horizon = seen["deadline"] - before
-    assert horizon <= srv_mod._PACKET_SNIFF_MAX + 1.0      # clamped to the ceiling, not ~1e9 seconds
+    assert seen and seen[0] - before <= srv_mod._PACKET_SNIFF_MAX + 1.0
+    assert srv_mod._sniff_window({"seconds": 1e9}) == srv_mod._PACKET_SNIFF_MAX

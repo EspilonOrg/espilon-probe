@@ -1,0 +1,143 @@
+{#-
+  The page frame of probe.espilon.net, over Material's base.html.
+
+  - site_meta: Material's block, rewritten: the page's own description (front matter
+    `description:`), absolute language alternates (hreflang) only towards a page that really is
+    in that language, the canonical of a French copy of an English page pointing at the English
+    page, and no generator meta (it advertised the build tools' versions).
+  - extrahead: Open Graph and Twitter cards, with the social image.
+  - container: a page shown in French that has no French text (the i18n plugin falls back to the
+    English page) says so in a banner, and its article is marked lang="en" (the banner itself
+    lang="fr"), so a screen reader does not read English with a French voice. The attribute is on
+    the <article> element, the one that holds the text, not on a wrapper inside it.
+  - config: on a non-default language the theme's `base` points at /<locale>/, where
+    hooks/i18n_search.py writes that language's search index.
+-#}
+{% extends "base.html" %}
+
+{%- set _esp = namespace() -%}
+{%- set _esp.site = config.site_url | trim("/") -%}
+{%- set _esp.default = config.plugins["i18n"].default_language -%}
+{%- set _esp.lang = config.theme.language -%}
+{%- set _esp.fallback = page is defined and page and i18n_page_locale is defined
+      and i18n_file_locale is defined and i18n_page_locale != i18n_file_locale -%}
+{%- if page is defined and page and page.url is defined and page.file -%}
+  {%- set _esp.url = page.url -%}
+  {%- if _esp.fallback and _esp.url.startswith(i18n_page_locale ~ "/") -%}
+    {%- set _esp.url = _esp.url[(i18n_page_locale | length) + 1:] -%}
+  {%- endif -%}
+  {%- set _esp.canonical = _esp.site ~ "/" ~ _esp.url -%}
+{%- else -%}
+  {%- set _esp.canonical = "" -%}
+{%- endif -%}
+{%- if page is defined and page and page.meta and page.meta.description -%}
+  {%- set _esp.description = page.meta.description -%}
+{%- else -%}
+  {%- set _esp.description = config.site_description -%}
+{%- endif -%}
+{%- if page is defined and page and page.meta and page.meta.title -%}
+  {%- set _esp.title = page.meta.title ~ " - " ~ config.site_name -%}
+{%- elif page is defined and page and page.title and not page.is_homepage -%}
+  {%- set _esp.title = (page.title | striptags) ~ " - " ~ config.site_name -%}
+{%- else -%}
+  {%- set _esp.title = config.site_name -%}
+{%- endif -%}
+
+{% block site_meta %}
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="{{ _esp.description | e }}">
+  {% if config.site_author %}
+    <meta name="author" content="{{ config.site_author }}">
+  {% endif %}
+  {% if _esp.canonical %}
+    <link rel="canonical" href="{{ _esp.canonical }}">
+  {% endif %}
+  {% if page is defined and page and page.previous_page %}
+    <link rel="prev" href="{{ page.previous_page.url | url }}">
+  {% endif %}
+  {% if page is defined and page and page.next_page %}
+    <link rel="next" href="{{ page.next_page.url | url }}">
+  {% endif %}
+  {#- An alternate only towards a page written in that language: a French copy of an English
+      page is not a French alternate. -#}
+  {% if not _esp.fallback and page is defined and page and page.file
+        and page.file.alternates is defined and config.extra.alternate is iterable %}
+    {% for alt in config.extra.alternate %}
+      {% set other = page.file.alternates.get(alt.lang) %}
+      {% if other and other.locale == alt.lang %}
+        {% set path = alt.link.strip("/") %}
+        {% set href = _esp.site ~ "/" ~ (path ~ "/" if path else "") %}
+        <link rel="alternate" href="{{ href }}" hreflang="{{ alt.lang }}">
+        {% if alt.lang == _esp.default %}
+          <link rel="alternate" href="{{ href }}" hreflang="x-default">
+        {% endif %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+  <link rel="icon" href="{{ config.theme.favicon | url }}">
+{% endblock %}
+
+{% block htmltitle %}
+  <title>{{ _esp.title }}</title>
+{% endblock %}
+
+{% block extrahead %}
+  {% set image = _esp.site ~ "/assets/brand/social.png" %}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ config.site_name }}">
+  <meta property="og:title" content="{{ _esp.title | e }}">
+  <meta property="og:description" content="{{ _esp.description | e }}">
+  {% if _esp.canonical %}
+    <meta property="og:url" content="{{ _esp.canonical }}">
+  {% endif %}
+  <meta property="og:locale" content="{{ 'fr_FR' if _esp.lang == 'fr' and not _esp.fallback else 'en_US' }}">
+  <meta property="og:image" content="{{ image }}">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="probe, one command line for the physical layer">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ _esp.title | e }}">
+  <meta name="twitter:description" content="{{ _esp.description | e }}">
+  <meta name="twitter:image" content="{{ image }}">
+{% endblock %}
+
+{% block container %}
+  {% if _esp.fallback %}
+    <div class="md-content" data-md-component="content">
+      {% if "navigation.path" in (config.theme.features or []) %}
+        {% include "partials/path.html" %}
+      {% endif %}
+      <article class="md-content__inner md-typeset" lang="{{ i18n_file_locale }}">
+        <p class="esp-fallback" lang="{{ _esp.lang }}">
+          {%- if _esp.lang == "fr" -%}
+            Cette page n'est disponible qu'en anglais. Les pages traduites sont
+            <a href="{{ nav.homepage.url | url }}">l'accueil</a>,
+            <a href="{{ (nav.homepage.url ~ 'getting-started/install/') | url }}">l'installation</a> et
+            <a href="{{ (nav.homepage.url ~ 'getting-started/first-target/') | url }}">votre première cible</a>.
+          {%- else -%}
+            This page is only available in English.
+          {%- endif -%}
+        </p>
+        {{ self.content() }}
+      </article>
+    </div>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
+
+{% block config %}
+  {{ super() }}
+  {% if _esp.lang != _esp.default %}
+    {#- Before the theme's scripts read it: this language's search index is under /<locale>/. -#}
+    <script>
+      (function () {
+        var el = document.getElementById("__config");
+        var cfg = JSON.parse(el.textContent);
+        cfg.base = cfg.base.replace(/\/$/, "") + "/{{ _esp.lang }}/";   /* the slash: resolve under it */
+        el.textContent = JSON.stringify(cfg);
+      })();
+    </script>
+  {% endif %}
+{% endblock %}

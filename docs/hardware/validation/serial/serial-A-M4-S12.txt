@@ -1,0 +1,59 @@
+Script started on 2026-12-19 16:46:45+01:00 [COMMAND="./runbook-A-M4-S12.sh --inner" <not executed on terminal>]
+
+### S12-0 état et daemon qui tient le port
+$ usbstate
+usb: by-id=../../ttyACM0 acm=/dev/ttyACM0 
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help -t 1
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.34
+$ for f in run/espilon-probe/*.json; do echo "$f: $(cat $f)"; done
+run/espilon-probe/[masked].json: {"port": 42591, "pid": 556197}
+rc=0 t=0.00
+daemon pid=556197 (idle-timeout 1500 s, ne se retire pas pendant l'attente)
+
+### S12-1 attente du débranchement (sondage 100 ms, 600 s max)
+
+==========================================
+  PRET : debrancher maintenant
+  (cable USB de l'ESP32-C6)
+==========================================
+
+lien by-id disparu apres 113.50 s d'attente
+$ usbstate
+usb: by-id=ABSENT acm=
+rc=0 t=0.01
+
+### S12-2 lecture sur port débranché
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+probe: cannot connect: loopback serial bridge for '/dev/serial/by-id/[masked]' exited before announcing (code 1): probe-bridge: cannot open serial endpoint '/dev/serial/by-id/[masked]': [Errno 2] No such file or directory: '/dev/serial/by-id/[masked]'
+rc=1 t=0.16
+daemon 556197 disparu 0.13 s apres la detection du debranchement
+$ for f in run/espilon-probe/*.json; do [ -f "$f" ] && echo "$f: $(cat $f)"; done; true
+rc=0 t=0.00
+
+### S12-3 attente du rebranchement (600 s max)
+==========================================
+  REBRANCHER maintenant
+==========================================
+lien by-id revenu apres 6.06 s
+$ usbstate
+usb: by-id=../../ttyACM0 acm=/dev/ttyACM0 
+rc=0 t=0.01
+
+### S12-4 help après rebranchement, essai 1
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help -t 2 > S12-help-1.out
+rc=0 t=0.29
+$ cat S12-help-1.out
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.00
+arret du daemon lance par ce script : kill 565247
+
+### VERDICT S12
+S12 PASS : read rc=1 lignes=1 traceback=0 ; daemon disparu en 0.13 s ; help apres rebranchement=1
+
+### FIN
+
+Script done on 2026-12-19 16:48:47+01:00 [COMMAND_EXIT_CODE="0"]

@@ -1,0 +1,378 @@
+name: release
+
+# Publish espilon-probe from a version tag: TestPyPI first, then PyPI for a final version, then the
+# GitHub Release. The step-by-step procedure, the gates and the rollback are in RELEASING.md.
+#
+# Trigger: ONLY a pushed tag `v*`. No branch push, no schedule, no manual button: a release starts
+# when a person pushes a version tag, and a tag created from inside a workflow (GITHUB_TOKEN) does
+# not start workflows. The `guard` job (its checks are inline below) then refuses anything that is
+# not an ANNOTATED tag vX.Y.Z or vX.Y.ZrcN, equal to `__version__`, on a commit of `main` on which
+# the `ci` workflow is green; with the repository variable REQUIRE_SIGNED_TAG=true, also any tag
+# not signed by a key of `.github/allowed_signers` as it stands on `main` (never as it stands in
+# the tagged tree). Nothing is uploaded before a person approves the job in its environment: a tag
+# pushed by mistake builds and tests, then waits, and publishes nothing.
+#
+# The bytes: `build` builds once, with the hash-pinned chain of .github/release-requirements.txt
+# and SOURCE_DATE_EPOCH taken from the last commit that changed a wheel input (`make build`,
+# scripts/source_date_epoch.py: the same wheel inputs give the same bytes, so the wheel tested
+# before a docs-only commit is the one released after it), and passes their SHA256SUMS as a
+# job output. Every job that uploads or attaches them first checks that dist holds exactly those
+# two files with those sums, and that the tag still points at the commit that was built.
+#
+# ------------------------------------------------------------------------------------------------
+# What the president configures once, before gate G1 (RELEASING.md section 0 is the checklist).
+# No secret and no token is stored anywhere: each publish job receives a short-lived OIDC identity
+# from GitHub, which PyPI trusts for this repository, this workflow file and this environment only
+# (Trusted Publishing).
+#
+# PyPI, https://pypi.org, the association's account (owner: the president), 2FA on:
+#   Account > Publishing > "Add a new pending publisher", GitHub tab:
+#     PyPI project name   espilon-probe
+#     Owner               EspilonOrg
+#     Repository name     espilon-probe
+#     Workflow name       release.yml
+#     Environment name    pypi
+#   "Pending" because the project does not exist yet: the first upload creates it, owned by the
+#   account. Add the second owner later (D7) under the project's Collaborators.
+#
+# TestPyPI, https://test.pypi.org, a separate account (same association identity), 2FA on:
+#   the same pending publisher, with Environment name `testpypi`.
+#
+# GitHub, EspilonOrg/espilon-probe > Settings > Environments, create `testpypi` and `pypi`, each:
+#   - Required reviewers: the president, as a person (not a team). This is the human approval:
+#     every upload waits for his click.
+#   - "Prevent self-review": TICKED. The release operator pushes the tag, the president approves;
+#     whoever triggered the run cannot approve it. So the president never pushes a release tag
+#     himself (the run could then never be approved), and the operator's GitHub account is not his.
+#   - "Allow administrators to bypass configured protection rules": UNTICKED, so that no admin can
+#     publish without the approval.
+#   - Deployment branches and tags: "Selected branches and tags", one rule, type Tag, `v*`.
+#   - No environment secret: none is needed.
+# Settings > Rules (mandatory):
+#   - tags `refs/tags/v*`: creation restricted to the operator and the president; update and
+#     deletion restricted to the president (two rulesets: a ruleset has one bypass list);
+#   - branch `main`: force pushes blocked, deletion restricted.
+# Settings > Actions > General (mandatory): workflow permissions "Read repository contents";
+#   "Allow GitHub Actions to create and approve pull requests" unticked; approval required for
+#   workflows from outside contributors; actions required to be pinned to a full-length commit sha.
+# Variables (Settings > Secrets and variables > Actions > Variables), both optional:
+#   REQUIRE_SIGNED_TAG = true   only a tag signed by a key in .github/allowed_signers on main
+#   PUBLISH_RC_TO_PYPI = true   a release candidate goes to PyPI too (decision M2, see RELEASING.md)
+#
+# Actions are pinned to a full commit sha (the tag it was read from is in the comment).
+# ------------------------------------------------------------------------------------------------
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read            # read the `ci` runs of the tagged commit
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag is a release tag of main, equal to __version__
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(rc[0-9]+)?$ ]] \
+            || fail "tag $TAG is not vX.Y.Z or vX.Y.ZrcN"
+          prerelease=false
+          [ -n "${BASH_REMATCH[2]}" ] && prerelease=true
+          version="${TAG#v}"
+          source=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import smoke_wheel; print(smoke_wheel.source_version())')
+          [ "$source" = "$version" ] || fail "tag $TAG but __version__ is $source"
+          # Fetched explicitly: the checkout may have turned an annotated tag into a lightweight one.
+          git fetch --no-tags origin "+refs/tags/$TAG:refs/tags/$TAG" \
+            "+refs/heads/main:refs/remotes/origin/main"
+          [ "$(git cat-file -t "refs/tags/$TAG")" = tag ] \
+            || fail "tag $TAG is lightweight: push an annotated (git tag -a) or signed (git tag -s) tag"
+          [ "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA" ] \
+            || fail "tag $TAG does not point at the commit this run checked out"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || fail "tag $TAG points at a commit that is not on main"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "release $version (prerelease: $prerelease) from $(git rev-parse --short "$GITHUB_SHA")"
+      - name: The ci workflow is green on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          green=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f status=success -f event=push --jq '.total_count')
+          if [ "${green:-0}" -lt 1 ]; then
+            echo "::error::no successful push run of ci.yml on $GITHUB_SHA: wait for ci to be green on main, then re-run this job"
+            exit 1
+          fi
+          echo "ci.yml green on $GITHUB_SHA ($green successful run(s))"
+      - name: The tag signature, against .github/allowed_signers on main
+        env:
+          TAG: ${{ github.ref_name }}
+          REQUIRE_SIGNED_TAG: ${{ vars.REQUIRE_SIGNED_TAG }}
+        run: |
+          # The signers come from main, never from the tagged tree: a tag cannot vouch for itself.
+          signers="$RUNNER_TEMP/allowed_signers"
+          git show origin/main:.github/allowed_signers > "$signers" 2>/dev/null || : > "$signers"
+          keys=$(grep -cvE '^[[:space:]]*(#|$)' "$signers" || true)
+          if git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" \
+              verify-tag "$TAG" 2> "$RUNNER_TEMP/verify.log"; then
+            echo "tag $TAG: good signature by an allowed signer ($(grep -o 'Good "git" signature for [^ ]*' "$RUNNER_TEMP/verify.log"))"
+          elif [ "$REQUIRE_SIGNED_TAG" = true ]; then
+            cat "$RUNNER_TEMP/verify.log"
+            echo "::error::REQUIRE_SIGNED_TAG is true and tag $TAG is not signed by one of the $keys key(s) of .github/allowed_signers on main"
+            exit 1
+          else
+            echo "::warning::tag $TAG is not signed by an allowed signer (REQUIRE_SIGNED_TAG is not true, so this is not enforced)"
+          fi
+      - name: A final version has its CHANGELOG section (the release notes)
+        if: steps.tag.outputs.prerelease == 'false'
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          awk -v head="## [$VERSION]" '
+            /^## \[/ { if (found) exit; if (index($0, head) == 1) { found = 1; next } }
+            found { print }' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md has no non-empty section ## [$VERSION]"
+            exit 1
+          fi
+          cat release-notes.md
+      - if: steps.tag.outputs.prerelease == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  build:
+    # Built once, with a hash-pinned chain: every later job tests, uploads and attaches these bytes,
+    # and checks them against the SHA256SUMS this job outputs.
+    needs: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha256sums: ${{ steps.sums.outputs.sha256sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0              # the build time is the last change of a wheel input
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build the sdist and the wheel
+        run: |
+          python -m pip install --require-hashes -r .github/release-requirements.txt
+          make build PYTHON=python BUILD_FLAGS=--no-isolation
+          python -m twine check --strict dist/*
+      - name: SHA256SUMS, as a job output
+        id: sums
+        run: |
+          (cd dist && sha256sum -- *) > SHA256SUMS
+          cat SHA256SUMS
+          if [ "$(wc -l < SHA256SUMS)" != 2 ]; then
+            echo "::error::dist must hold exactly the wheel and the sdist"
+            exit 1
+          fi
+          echo "sha256sums=$(base64 -w0 SHA256SUMS)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  test:
+    name: test (python ${{ matrix.python-version }})
+    needs: [guard, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: The suite, on the tagged source
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m pip install --require-hashes -r .github/test-requirements.txt
+          python -m pytest tests/ -q -rs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: The built wheel, installed in a fresh venv
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: python scripts/smoke_wheel.py --dist dist --expect-version "$VERSION"
+
+  publish-testpypi:
+    needs: [guard, build, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/espilon-probe/${{ needs.guard.outputs.version }}/
+    permissions:
+      id-token: write          # Trusted Publishing: the OIDC identity PyPI trusts, nothing else
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: dist is exactly what build built, and the tag has not moved
+        env:
+          SHA256SUMS_B64: ${{ needs.build.outputs.sha256sums }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          printf '%s' "$SHA256SUMS_B64" | base64 -d > "$RUNNER_TEMP/SHA256SUMS"
+          [ "$(wc -l < "$RUNNER_TEMP/SHA256SUMS")" = 2 ] || fail "build output is not two sums"
+          [ "$(awk '{print $2}' "$RUNNER_TEMP/SHA256SUMS" | sort)" = "$(find dist -mindepth 1 -printf '%P\n' | sort)" ] \
+            || fail "dist does not hold exactly the two files build summed"
+          (cd dist && sha256sum --strict -c "$RUNNER_TEMP/SHA256SUMS") || fail "dist differs from build"
+          peeled=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG^{}" | cut -f1)
+          [ "$peeled" = "$GITHUB_SHA" ] || fail "tag $TAG now points at ${peeled:-nothing}, the run built $GITHUB_SHA"
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/
+
+  verify-testpypi:
+    needs: [guard, publish-testpypi]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: TestPyPI serves the tested bytes, and they install and run
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: >
+          python scripts/smoke_wheel.py --from-index https://test.pypi.org/simple/
+          --expect-version "$VERSION" --same-as dist
+
+  publish-pypi:
+    # Final versions (vX.Y.Z); a release candidate too only when PUBLISH_RC_TO_PYPI is true
+    # (decision M2). Irreversible: a version uploaded to PyPI can never be uploaded again, even
+    # after deletion. Gate G2.
+    needs: [guard, build, verify-testpypi]
+    if: needs.guard.outputs.prerelease == 'false' || vars.PUBLISH_RC_TO_PYPI == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/espilon-probe/${{ needs.guard.outputs.version }}/
+    permissions:
+      id-token: write          # Trusted Publishing: the OIDC identity PyPI trusts, nothing else
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: dist is exactly what build built, and the tag has not moved
+        env:
+          SHA256SUMS_B64: ${{ needs.build.outputs.sha256sums }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          printf '%s' "$SHA256SUMS_B64" | base64 -d > "$RUNNER_TEMP/SHA256SUMS"
+          [ "$(wc -l < "$RUNNER_TEMP/SHA256SUMS")" = 2 ] || fail "build output is not two sums"
+          [ "$(awk '{print $2}' "$RUNNER_TEMP/SHA256SUMS" | sort)" = "$(find dist -mindepth 1 -printf '%P\n' | sort)" ] \
+            || fail "dist does not hold exactly the two files build summed"
+          (cd dist && sha256sum --strict -c "$RUNNER_TEMP/SHA256SUMS") || fail "dist differs from build"
+          peeled=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG^{}" | cut -f1)
+          [ "$peeled" = "$GITHUB_SHA" ] || fail "tag $TAG now points at ${peeled:-nothing}, the run built $GITHUB_SHA"
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          packages-dir: dist/
+
+  verify-pypi:
+    needs: [guard, publish-pypi]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: PyPI serves the tested bytes, and they install and run
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: >
+          python scripts/smoke_wheel.py --from-index https://pypi.org/simple/
+          --expect-version "$VERSION" --same-as dist
+
+  github-release:
+    # Final versions only, whatever PUBLISH_RC_TO_PYPI says.
+    needs: [guard, build, verify-pypi]
+    if: needs.guard.outputs.prerelease == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write          # create the Release and attach its files
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-notes
+      - name: Create the GitHub Release with the wheel, the sdist and SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256SUMS_B64: ${{ needs.build.outputs.sha256sums }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          printf '%s' "$SHA256SUMS_B64" | base64 -d > SHA256SUMS
+          [ "$(wc -l < SHA256SUMS)" = 2 ] || fail "build output is not two sums"
+          [ "$(awk '{print $2}' SHA256SUMS | sort)" = "$(find dist -mindepth 1 -printf '%P\n' | sort)" ] \
+            || fail "dist does not hold exactly the two files build summed"
+          (cd dist && sha256sum --strict -c ../SHA256SUMS) || fail "dist differs from build"
+          peeled=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG^{}" | cut -f1)
+          [ "$peeled" = "$GITHUB_SHA" ] || fail "tag $TAG now points at ${peeled:-nothing}, the run built $GITHUB_SHA"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "espilon-probe $VERSION" --notes-file release-notes.md \
+            dist/* SHA256SUMS

@@ -1,0 +1,10 @@
+# SSH keys allowed to sign release tags, one per line, in ssh-keygen's allowed signers format:
+#   <principal> namespaces="git" <key type> <base64 public key> [comment]
+# for example (not a real key):
+#   president@espilon.net namespaces="git" ssh-ed25519 AAAAC3Nza... president
+#
+# release.yml reads this file from origin/main, never from the tagged tree, and refuses an
+# unsigned or foreign tag when the repository variable REQUIRE_SIGNED_TAG is true. Tags are signed
+# with `git -c gpg.format=ssh -c user.signingkey=<key.pub> tag -s vX.Y.Z -m "..."`; a GPG
+# signature is not accepted here. A key is added (or removed) by a commit on main, by the
+# president.

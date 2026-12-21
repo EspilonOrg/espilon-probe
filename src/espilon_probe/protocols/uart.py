@@ -4,13 +4,16 @@ No scan/sniff frames and no `OP` transactions on the data path: the verbs are `u
 `uart read` and they map straight onto the backend's RAW-STREAM surface (`stream_write` /
 `stream_read`, i.e. send / recv on the raw pipe), so the SAME verbs drive the virtual bridge and
 a real serial bridge (pty / USB-UART) with byte-for-byte identical behaviour (docs/design/01-transport.md
-section 3, docs/protocols/uart.md). A FRAMED backend inherits a clean "not a byte stream" refusal
+section 3, docs/design/protocols/uart.md). A FRAMED backend inherits a clean "not a byte stream" refusal
 from Backend, so calling these on the wrong protocol fails loud, never silently.
 """
 
 from __future__ import annotations
 
+import time
+
 from ..core.backend import UART_READ_TIMEOUT_DEFAULT, Backend
+from ..core.errors import ConnectionClosed
 
 PROTOCOL = "uart"
 VERBS = ["uart"]
@@ -42,14 +45,21 @@ def send(backend: Backend, payload: bytes, timeout: float = UART_READ_TIMEOUT_DE
     the response (raw bytes; the caller renders / gates on it). An empty response on a silent line
     is not an error. With `read=False`, send only and return b"".
 
-    It MUST attach DUPLEX, and that is the whole point of `send` existing (docs/protocols/
+    It MUST attach DUPLEX, and that is the whole point of `send` existing (docs/design/
     uart-console.md section 5): a "write" attach puts the bridge pump in feed=False, so device RX is
     not fed back on the connection - `stream_write` then `stream_read` would attach "write" and the
     read would see nothing. Keeping the write and the drain on a SINGLE duplex connection captures
     the response to THIS command deterministically on any bridge (persistent or short-lived), which
     is why solvers / smoke / adversarial / CI use `send` and not two separate processes."""
     ch = backend.stream_open("duplex")
-    ch.send(payload)
+    try:
+        ch.send(payload)
+    except ConnectionError:
+        # The server went away before the command was sent (it reset the connection, or closed it
+        # and the send met the closed end). What it sent before going is still read, then the cut
+        # is the error, as for a read cut short (wire-protocol.md section 6.3).
+        got = ch.drain(0)
+        raise ConnectionClosed(time.monotonic() - ch.opened, got) from None
     if not read:
         return b""
     return ch.drain(timeout)

@@ -2,8 +2,8 @@
 CAN send-then-dump transaction boundary from the tool's side.
 
 These lock the CLI-formatting fixes that lifted the spi/jtag/can/uart boxes toward 10/10:
-  - `probe info` renders each protocol's own action verb, deduplicated (no `scan,scan`, no
-    missing `can`);
+  - `probe info` lists each verb once (no `scan,scan`), adds `can` over its core verbs, and
+    never lists a group verb the target does not serve;
   - a non-hex CAN payload, a rejected write, and an unreadable GATT handle each surface a
     clean one-line `probe:` error (nonzero exit), never a traceback, a raw dict, or an empty
     line;
@@ -65,10 +65,54 @@ def test_info_verbs_zigbee_has_no_group_verb():
     assert cli._info_verbs(caps) == ["scan", "sniff", "inject", "replay"]
 
 
-def test_info_verbs_all_protocols_include_own_verb():
+def test_info_lists_a_group_verb_only_when_the_gate_lets_it_through():
+    """Rule R3: info never announces a verb the gate refuses (an hci bridge with no target
+    advertised only `scan`, and info used to add `gatt`, which `probe gatt` then refused)."""
     for proto, verb in cli._PROTOCOL_VERB.items():
         caps = _caps_obj(proto, ["scan"])
-        assert verb in cli._info_verbs(caps)
+        if verb == "can":
+            assert verb not in cli._info_verbs(caps)              # nothing to send or dump with
+            assert verb in cli._info_verbs(_caps_obj(proto, ["scan", "sniff"]))
+            continue
+        assert verb not in cli._info_verbs(caps), proto
+        for shown in cli._info_verbs(caps):
+            cli._require_verb(caps, shown)                       # every listed verb passes
+        assert verb in cli._info_verbs(_caps_obj(proto, ["scan", verb]))
+
+
+def test_info_and_the_gate_agree_for_hci_without_a_target(capsys):
+    caps = _caps(["scan"], "ble", shape="transaction")
+    srv, port = serve_mock(caps, lambda m: None)
+    try:
+        out = _run(["info"], port, capsys)
+        assert out.split("verbs:")[1].split()[0] == "scan", out
+        with pytest.raises(SystemExit) as ei:
+            _run(["gatt", "enum"], port, capsys)
+        assert "(supported: scan)" in str(ei.value)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.usefixtures("linux_host")
+def test_gatt_without_a_target_on_hci_says_to_pass_one(monkeypatch, capsys):
+    caps = _caps(["scan"], "ble", shape="transaction")
+    srv, port = serve_mock(caps, lambda m: None)
+    monkeypatch.setattr(cli, "_make_backend",
+                        lambda name, target, baud=None, verb=None:
+                        VirtualBackend(f"tcp://127.0.0.1:{port}"))
+    monkeypatch.delenv("ESP_PROBE_TARGET", raising=False)
+    try:
+        with pytest.raises(SystemExit) as ei:
+            cli.main(["--backend", "hci", "gatt", "enum"])
+        msg = str(ei.value)
+        assert "(supported: scan)" in msg and "pass --target" in msg, msg
+        with pytest.raises(SystemExit) as ei:
+            cli.main(["--backend", "hci", "--target", "AA:BB:CC:DD:EE:FF", "gatt", "enum"])
+        assert "pass --target" not in str(ei.value)          # a target was given: no such hint
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def test_info_end_to_end_can_shows_can_verb(capsys):

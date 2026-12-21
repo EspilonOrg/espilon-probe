@@ -10,6 +10,7 @@ the single, sound place that judgement lives, so every protocol module coerces t
 from __future__ import annotations
 
 from .errors import ProbeError
+from .render import safe_text as _safe_text
 
 
 def as_int(value, field: str) -> int:
@@ -22,15 +23,15 @@ def as_int(value, field: str) -> int:
     integer the field is supposed to be, we fail rather than guess.
     """
     if isinstance(value, bool):
-        raise ProbeError(f"backend returned non-numeric {field} {value!r}")
+        raise ProbeError(f"backend returned non-numeric {field} '{_safe_text(value, limit=80)}'")
     if isinstance(value, int):
         return value
     if isinstance(value, str):
         try:
             return int(value, 0)
         except ValueError:
-            raise ProbeError(f"backend returned non-numeric {field} {value!r}")
-    raise ProbeError(f"backend returned non-numeric {field} {value!r}")
+            raise ProbeError(f"backend returned non-numeric {field} '{_safe_text(value, limit=80)}'")
+    raise ProbeError(f"backend returned non-numeric {field} '{_safe_text(value, limit=80)}'")
 
 
 def as_float(value, field: str) -> float:
@@ -44,18 +45,18 @@ def as_float(value, field: str) -> float:
     `frame._pcap_ts`, which clamps them to a representable pcap timestamp).
     """
     if isinstance(value, bool):
-        raise ProbeError(f"backend returned non-numeric {field} {value!r}")
+        raise ProbeError(f"backend returned non-numeric {field} '{_safe_text(value, limit=80)}'")
     if isinstance(value, (int, float)):
         try:
             return float(value)
         except (OverflowError, ValueError):
-            raise ProbeError(f"backend returned out-of-range {field} {value!r}")
+            raise ProbeError(f"backend returned out-of-range {field} '{_safe_text(value, limit=80)}'")
     if isinstance(value, str):
         try:
             return float(value)
         except (ValueError, OverflowError):
-            raise ProbeError(f"backend returned non-numeric {field} {value!r}")
-    raise ProbeError(f"backend returned non-numeric {field} {value!r}")
+            raise ProbeError(f"backend returned non-numeric {field} '{_safe_text(value, limit=80)}'")
+    raise ProbeError(f"backend returned non-numeric {field} '{_safe_text(value, limit=80)}'")
 
 
 def hex_bytes(value, field: str) -> bytes:
@@ -67,11 +68,11 @@ def hex_bytes(value, field: str) -> bytes:
     Frame path route their `raw`/`data`/`value` fields through it so they all fail the same way.
     """
     if not isinstance(value, str):
-        raise ProbeError(f"backend returned non-string {field}: {value!r}")
+        raise ProbeError(f"backend returned non-string {field}: '{_safe_text(value, limit=80)}'")
     try:
         return bytes.fromhex(value)
     except ValueError:
-        raise ProbeError(f"backend returned malformed hex for {field}: {value!r}")
+        raise ProbeError(f"backend returned malformed hex for {field}: '{_safe_text(value, limit=80)}'")
 
 
 def as_int_list(value, field: str) -> list[int]:
@@ -81,5 +82,5 @@ def as_int_list(value, field: str) -> list[int]:
     element must coerce via `as_int`. This is what `jtag.read` words / scan-chain idcodes go
     through before any formatting touches them."""
     if not isinstance(value, (list, tuple)):
-        raise ProbeError(f"backend returned non-list {field} {value!r}")
+        raise ProbeError(f"backend returned non-list {field} '{_safe_text(value, limit=80)}'")
     return [as_int(v, field) for v in value]

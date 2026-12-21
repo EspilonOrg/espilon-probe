@@ -19,6 +19,7 @@ target (an isolated rendezvous dir so the harness owns its lifetime).
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,7 @@ class VcanRealSide:
         self._responder: subprocess.Popen | None = None
         self._runtime: str | None = None
         self._info_path: str | None = None
+        self._saved_env: dict[str, str | None] = {}
 
     @property
     def target(self) -> str:
@@ -58,8 +60,11 @@ class VcanRealSide:
 
     def start(self) -> str:
         self._runtime = tempfile.mkdtemp(prefix="espilon-probe-can-")
-        os.environ["ESPILON_PROBE_RUNTIME"] = self._runtime
-        os.environ["ESPILON_PROBE_BRIDGE_IDLE"] = "30"
+        # Set for this process while the side runs (the launcher reads them), put back by stop().
+        for name, value in (("ESPILON_PROBE_RUNTIME", self._runtime),
+                            ("ESPILON_PROBE_BRIDGE_IDLE", "30")):
+            self._saved_env.setdefault(name, os.environ.get(name))
+            os.environ[name] = value
         self._info_path = os.path.join(_runtime_dir(),
                                        f"{_target_key('socketcan', self.iface)}.json")
 
@@ -109,6 +114,17 @@ class VcanRealSide:
                 os.unlink(self._info_path)
             except OSError:
                 pass
+        # The temporary rendezvous directory goes too: each run used to leave one
+        # /tmp/espilon-probe-can-* behind.
+        if self._runtime:
+            shutil.rmtree(self._runtime, ignore_errors=True)
+            self._runtime = None
+        for name, value in self._saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        self._saved_env = {}
 
     def __enter__(self) -> "VcanRealSide":
         self.start()

@@ -44,7 +44,20 @@ DLT. Keep it backend-agnostic.
 
 `core/wire.py` is the contract between the client and any target server. Changes must stay
 backward compatible (new fields optional, defaulted) or be versioned. See
-`docs/wire-protocol.md`.
+`docs/reference/wire-protocol.md`, the normative reference: `tests/test_wire_doc_complete.py` fails
+when a message type, field, config key, OP verb or bound in the code is missing from it (or the
+reverse), so a wire change lands with its documentation. Check a server against it with
+`python -m espilon_probe.bridges.wirecheck tcp://host:port`.
+
+## The documentation site
+
+`mkdocs.yml` and `docs/` are the site served at https://probe.espilon.net/. The CLI reference,
+`docs/reference/cli/`, is generated from the argparse definitions: after changing a verb, an option,
+a help string or a default, run `python scripts/gen_cli_ref.py` and commit the result
+(`tests/test_cli_reference_fresh.py` fails until you do). `make docs` checks the reference and
+builds the site with `--strict`; it needs `pip install --require-hashes -r docs/requirements.txt`
+(hash-pinned, regenerated from `docs/requirements.in`), which never enters
+`pyproject.toml`.
 
 ## Commits
 

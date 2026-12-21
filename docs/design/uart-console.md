@@ -223,8 +223,7 @@ This is the single permitted input rewrite. Device -> stdout is always byte-verb
 If `not sys.stdin.isatty()` (piped / CI), refuse before touching termios:
 
 ```
-probe: uart console needs an interactive terminal (stdin is not a tty).
-       Use 'probe uart send' for scripted send-then-read, or 'probe uart write' / 'uart read'.
+probe: uart console needs an interactive terminal (stdin is not a tty); in a script, use 'probe uart send <text>', which sends a line and prints the answer
 ```
 
 Rationale: `console` is definitionally interactive - it raw-ifies the tty and its only detach is a

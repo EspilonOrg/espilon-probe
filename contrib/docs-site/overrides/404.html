@@ -1,0 +1,38 @@
+{#-
+  The 404 page, in place of Material's bare "404 - Not found": what happened, the search, and the
+  pages people come for, in the language of the part of the site asked for (hooks/i18n_404.py
+  writes one per language, nginx serves each).
+-#}
+{% extends "main.html" %}
+
+{% set fr = config.theme.language == "fr" %}
+
+{% block htmltitle %}
+  <title>{{ "Page introuvable" if fr else "Page not found" }} - {{ config.site_name }}</title>
+{% endblock %}
+
+{% block content %}
+  {% set home = nav.homepage.url %}
+  <h1>{{ "Page introuvable" if fr else "Page not found" }}</h1>
+  <p>
+    {%- if fr -%}
+      Cette adresse ne correspond à aucune page de la documentation. Elle a peut-être changé de nom :
+      cherchez-la, ou repartez d'une des pages ci-dessous.
+    {%- else -%}
+      No page of the documentation lives at this address. It may have moved: search for it, or
+      start again from one of the pages below.
+    {%- endif -%}
+  </p>
+  <p>
+    <label class="md-button md-button--primary esp-404-search" for="__search">
+      {{- "Rechercher dans la documentation" if fr else "Search the documentation" -}}
+    </label>
+  </p>
+  <ul>
+    <li><a href="{{ home | url }}">{{ "Accueil" if fr else "Home" }}</a></li>
+    <li><a href="{{ (home ~ 'getting-started/install/') | url }}">{{ "Installation" if fr else "Install" }}</a></li>
+    <li><a href="{{ (home ~ 'getting-started/first-target/') | url }}">{{ "Votre première cible" if fr else "Your first target" }}</a></li>
+    <li><a href="{{ (home ~ 'protocols/') | url }}">{{ "Protocoles" if fr else "Protocols" }}</a></li>
+    <li><a href="{{ (home ~ 'reference/cli/') | url }}">{{ "Référence CLI" if fr else "CLI reference" }}</a></li>
+  </ul>
+{% endblock %}

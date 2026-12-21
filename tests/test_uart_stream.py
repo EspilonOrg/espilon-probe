@@ -103,7 +103,13 @@ def test_poll_on_empty_line_does_not_destroy_later_output():
     try:
         with VirtualBackend(f"tcp://127.0.0.1:{port}") as b:
             assert b.stream_read(0) == b""             # poll on empty line: nothing, destroys nothing
-        # device output arrives now (no connection is touching the FIFO between connections)
+        # Device output arrives now, between two connections: once the mock is done with the
+        # first one (it sees the client's EOF only at its next poll, and would otherwise feed these
+        # bytes to the closed socket, a loss of the mock's, not of the client's).
+        deadline = time.monotonic() + 5
+        while state.get("ended", 0) < 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert state.get("ended", 0) == 1
         state["fifo"] += b"printenv-response\r\nboot> "
         with VirtualBackend(f"tcp://127.0.0.1:{port}") as b:
             got = b.stream_read(2.0)                    # a later read still yields it
@@ -113,7 +119,7 @@ def test_poll_on_empty_line_does_not_destroy_later_output():
 
 
 def test_duplex_send_gets_the_response_where_write_then_read_would_not():
-    # The load-bearing `uart send` correctness point (docs/protocols/uart-console.md section 5.3):
+    # The load-bearing `uart send` correctness point (docs/design/uart-console.md section 5.3):
     # a "write" attach puts the bridge pump in feed=False, so device RX is NOT fed back on that
     # connection. `_attach_stream` is once-per-connection, so `stream_write` then `stream_read` on
     # one connection is stuck in write mode and the read sees NOTHING. `stream_open("duplex")` then
@@ -169,6 +175,8 @@ def _serve_dribble(host="127.0.0.1"):
     than UART_READ_IDLE_GAP), so an unbounded idle-gap drain would never elapse."""
     import socketserver
     import threading
+    import time         # the handler died on a NameError after its first byte, unseen until a
+                        # closed connection stopped reading as a quiet line (1.0.0rc4)
 
     class _Srv(socketserver.ThreadingTCPServer):
         allow_reuse_address = True

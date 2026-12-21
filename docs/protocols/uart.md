@@ -1,104 +1,172 @@
-# Protocol: UART
+---
+description: "Read a UART console, send commands and get their answers, or hold an interactive session, as screen and picocom do."
+search_fr: débit, bauds, console série, liaison série, port série, vitesse
+search:
+  boost: 3
+---
 
-**Status:** shape `stream`. Both backends work today: the `virtual` backend and the real
-`serial` backend (pty / USB-UART).
+# UART
 
-Read `../protocol-conventions.md` first. This doc specifies `protocols/uart.py` and what a virtual
-backend must simulate; the same `probe uart *` commands drive the real `serial` backend unchanged.
+A serial console: read what the device prints, type commands, hold an interactive session. This is
+what you do with `screen`, `picocom` or `minicom` on a router's debug header or a board's boot
+console.
 
-## 1. What it models
+!!! lab "Try it on an Espilon lab"
+    Start with the [probe tutorial: your first five minutes](https://learn.espilon.net/learn/labs/lab-probe-tutorial)
+    lab on Espilon Learn (no points, about five minutes, a welcome board on a serial console), then
+    the [U-Boot Debug Header Secrets](https://learn.espilon.net/learn/labs/lab-uart-bootloader) lab.
+    Start the lab, then point `probe` at the port its panel shows. Against the lab, the commands of
+    this page run without `--backend` and `--target`.
 
-A UART is a continuous octet flow: message boundaries are an application convention (a newline, a
-prompt), never a transport fact. `probe` treats it as a RAW-STREAM byte pipe, the purest relay -
-once the stream is attached the bridge forwards bytes both ways and parses nothing; the device owns
-all UART semantics.
+    ```console
+    $ export ESP_PROBE=tcp://espilon.net:PORT
+    $ probe info
+    $ probe uart read -t 2
+    $ probe uart send help
+    $ probe uart console
+    ```
 
-An operator on a serial console (screen / minicom / a USB-UART adapter):
+    `PORT` is the number on the lab's panel. In PowerShell, the first line is:
 
-- read from the line (drain whatever the device has emitted),
-- write to the line (send a command / payload),
-- send-then-read on one connection (drive a console command and capture its reply),
-- open an interactive console.
+    ```powershell
+    $env:ESP_PROBE="tcp://espilon.net:PORT"
+    ```
 
-Tradecraft mapping:
-
-| Real tool | probe verb |
+| Property | Value |
 |---|---|
-| `screen /dev/ttyUSB0 115200`, drain | `probe uart read` |
-| type a command | `probe uart write --text ...` |
-| send a command and read its reply | `probe uart send ...` |
-| interactive console | `probe uart console` |
+| Shape | `stream`: a raw byte pipe, no frames |
+| Verbs | `scan`, `uart` (`read`, `write`, `send`, `console`) |
+| Real backend | [`serial`](../hardware/serial.md), any tty; validated on the native USB console of an ESP32-C6, USB-UART adapters not validated yet |
+| Capture | none: a byte stream has no frames; redirect `uart read` to a file |
+| Reference | [`probe uart`](../reference/cli/uart.md) |
 
-## 2. Shape and verb set
+The examples use `--backend serial --target /dev/ttyUSB0`, a real adapter. Against a lab, drop both
+once `ESP_PROBE` points at it (`tcp://espilon.net:PORT`, box above).
 
-Shape: RAW-STREAM. `capabilities.shape == "stream"`. Because boundaries are not a transport fact,
-the packet core verbs do not apply.
+## Read and write
 
-Core verbs:
+```console
+$ probe --backend serial --target /dev/ttyUSB0 uart read
+$ probe --backend serial --target /dev/ttyUSB0 uart read -t 5
+$ probe --backend serial --target /dev/ttyUSB0 uart write "printenv"
+```
 
-| Core verb | UART | Reason |
-|---|---|---|
-| `scan` | OFFERED | the framed pre-upgrade handshake still answers `info`/caps |
-| `sniff` | REDEFINED | a passive byte-log tee of the raw octet stream, not a frame stream |
-| `inject` | GATED OUT | no packet to inject; you `uart write` raw bytes |
-| `replay` | GATED OUT | no frame capture to replay on a raw stream |
+- `uart read` waits up to `-t` seconds (1 by default) for the first byte, then drains until the
+  line has been quiet for 0.1 s, and prints what came. `-t 0` waits only those 0.1 s: a quick look
+  at what is already there. When nothing came, one line on stderr says so
+  (`probe: nothing received within 1.0s ...`); the exit status stays 0.
+- When the connection ends before the read is over, whatever ended it (the bridge stopped or
+  killed, the device unplugged, the lab gone, an `ssh -L` tunnel or the network dropped), what
+  came is printed, then one line on stderr, `probe: the connection closed after N.Ns, before the
+  read was over: ...`, and the exit status is 1. Only a target that announces it ends its streams
+  on purpose may close one to end a read normally
+  ([how a stream ends](../reference/wire-protocol.md#63-the-raw-stream-upgrade)).
+- What no command can see: a network path that goes silent without closing (a cable pulled
+  between two routers, a frozen host). The connection stays open, so the read ends on its
+  timeout or on the line's silence, exit status 0, with what came before.
+- `uart write` sends the text as is, with no line ending, and prints `wrote N byte(s)` once the
+  bridge has taken them; they reach the device as fast as the line drains.
+- Between two commands the bridge keeps the port open and buffers what the device prints, so a
+  `uart read` after a `uart write` sees the answer (real hardware through `probe-bridge`).
+- An Espilon lab keeps its state between connections, as a board does, so `uart write` then
+  `uart read` works there too. `uart send`, which writes and reads the reply on one connection,
+  is simply the more reliable form.
+- On a terminal, output that does not end with a newline (a `board> ` prompt) gets one, so your
+  shell prompt starts on its own line; redirected to a file, the bytes are exactly the device's.
 
-Asking for a gated verb -> `ProbeError` (rule 2), e.g.
-`probe: 'inject' is not supported on protocol 'uart' (supported: scan, uart)`.
+## Send a command and get its answer
 
-Protocol verbs (group `uart`):
+```console
+$ probe --backend serial --target /dev/ttyUSB0 uart send help
+$ probe --backend serial --target /dev/ttyUSB0 uart send printenv --eol crlf -t 2
+$ probe --backend serial --target /dev/ttyUSB0 uart send "reset" --no-read
+$ probe --backend serial --target /dev/ttyUSB0 uart send ver --expect "v[0-9]+"
+```
 
-| CLI | maps to | args | returns |
-|---|---|---|---|
-| `probe uart read` | `backend.stream_read` | `-t timeout?` | raw bytes drained from the line |
-| `probe uart write` | `backend.stream_write` | `--text` / `--hex` | bytes written |
-| `probe uart send` | duplex attach + write + drain | payload, `-t?` | the reply bytes to this command |
-| `probe uart console` | duplex attach, interactive | - | interactive session |
+`uart send` is the scriptable form: it writes the text plus a line ending (`--eol cr`, the
+default, `lf` or `crlf`), then reads the answer on the same connection, so the reply belongs to
+this command and not to the previous one. `-t` is how long it waits for the first byte of the
+answer (1 s by default). `-t 0` waits only 0.1 s: an answer slower than that is not read by this
+command, and the next `uart read` or `uart send` prints it first. `--no-read` only sends.
+`--expect REGEX` makes the exit status 0 only when the answer matches, 1 otherwise:
 
-`read` blocks up to `-t` for the first byte, then drains until one `UART_READ_IDLE_GAP` of idle.
-`send` attaches a DUPLEX connection so the reply to exactly this command is captured
-deterministically on any bridge (persistent or short-lived auto-spawn). Shared constants
-(`UART_READ_TIMEOUT_DEFAULT = 1.0`, `UART_READ_IDLE_GAP`) live in `core/backend.py` so the serial
-medium and the virtual bridge cannot drift.
+```text
+probe: expected pattern 'pong' not found in the response
+```
 
-## 3. Transport upgrade
+`--expect` judges what came during the read. A connection cut during the read is said as such
+(`probe: the connection closed after N.Ns ...`, exit 1) whatever came before it; one that closes
+after the read is over is not seen by this command.
 
-UART is established framed (`HELLO`/`WELCOME`, so `info`/`scan`/caps still work), then upgraded
-ONCE, lazily, when the first stream verb runs: the client sends `STREAM_ATTACH`, the bridge replies
-`STREAM_READY`, and from the byte after `STREAM_READY` both directions are raw bytes on that
-connection - no length prefix, no JSON. The upgrade is one-way and per-connection. See
-[`../design/01-transport.md`](../design/01-transport.md) section 3.
+## Interactive console
 
-## 4. Capture representation
+```console
+$ probe --backend serial --target /dev/ttyUSB0 uart console
+```
 
-A RAW-STREAM has no frame boundaries and therefore no packet DLT. `sniff` is a byte-log tee: it
-writes the raw octets seen on the line to a file, exactly as they arrived. There is no dissectable
-pcap because there are no frames; the operator reads the byte log directly.
+A terminal on the line, like `screen`. Detach with **Ctrl-]**. Ctrl-C and Ctrl-D are sent to the
+device, not to your shell, because a console needs them. Keys go out as a POSIX terminal sends
+them on every host, Windows included: Backspace is DEL (0x7f), arrows and Home, End, Delete are VT
+sequences, and accented letters are UTF-8. Options:
 
-## 5. What a virtual target must simulate
+- `--eol cr|lf|crlf`: what Enter sends (default `cr`);
+- `--local-echo`: echo what you type, for a device that does not;
+- `--replay-buffer`: print what the device said before you attached (by default it is dropped,
+  as `screen` would not see it).
 
-A virtual target exposes a console model:
+It needs an interactive terminal; in a script, use `uart send`. Keys typed while it connects are
+kept and go to the device once `[probe] attached` shows, Enter as `--eol` says; keys typed before
+probe is up (in your shell, and in the first fraction of a second after Enter) were meant for your
+shell and are dropped. Ctrl-] detaches from the moment `[probe] attached` shows, even while a
+device that never stops talking (a boot loop) floods the line, which is shown live after at most
+2 s. While probe is still connecting, Ctrl-C stops it.
 
-- a banner emitted on attach, command echo, and a prompt, so a `send` observes echo -> response ->
-  prompt in order.
-- baud-mismatch physics: the virtual side expands each byte into a 10-bit UART symbol frame
-  (start bit, 8 data bits LSB-first, stop bit), resamples at the receiver clock (`round(i *
-  device_baud / client_baud)`), and re-frames, so a wrong `--baud` yields real line noise and only
-  the exact rate
-  reads clean. The clean/garbled decision is a sound binary gate (match within `MATCH_TOLERANCE`, a
-  float-epsilon cushion far below one baud); the off-rate path scrambles the whole buffer, so there
-  is no near-rate readable prefix.
+**Ctrl-] on a French AZERTY keyboard.** `]` is AltGr+`)` there, so under Linux the detach key is
+**Ctrl+AltGr+`)`**: that is what the `fr` layout of the X keyboard tables gives, checked with
+libxkbcommon and in the terminal widget of GNOME Terminal, where Ctrl+`$` sends a plain `$` and
+does not detach. Under Windows it is the other way round: the French layout's own tables
+(`kbdfr.dll`, read on Windows Server 2022) give Ctrl+`$` the Ctrl-] byte, 0x1d, so there the detach
+key is **Ctrl+`$`**, and Ctrl+AltGr+`)` types a plain `]`.
 
-Same-commands-transfer note: the identical `probe uart *` commands run against the real `serial`
-backend (`probe-bridge --medium serial --endpoint /dev/ttyUSB0`, or a pty), which opens the fd (raw
-mode, with termios baud on a real tty and a no-op on a pty) and raw-pumps bytes both ways. The
-protocol module
-and CLI are unchanged; only the backend swaps. A console workflow validated on the virtual bridge
-transfers to a real USB-UART adapter.
+## The line rate (`--baud`) {#the-line-rate}
 
-## 6. Contract items touched
+`--baud` goes before the verb: `probe --backend serial --target /dev/ttyUSB0 --baud 57600 uart
+read`. A wrong rate reads as garbage on a real line, and a virtual target models the same thing.
+See [serial](../hardware/serial.md#the-line-rate) for when the rate is sent.
 
-- The stream shape (`capabilities.shape == "stream"`) and its packet-verb gate.
-- The `STREAM_ATTACH`/`STREAM_READY` raw-upgrade seam ([`../design/01-transport.md`](../design/01-transport.md)).
-- Shared stream constants in `core/backend.py` so virtual and serial cannot drift.
-- No new wire message beyond `STREAM_ATTACH`/`STREAM_READY`.
+## Troubleshooting {#troubleshooting}
+
+**`uart send` prints nothing.** stderr then says `probe: no reply within 1.0s (slow link: add -t 3;
+a probe uart console attached elsewhere takes the replies)`, and the exit status is 0, since a
+silent line is not an error. In order:
+
+- a slow link or a slow device: give it longer, `probe uart send help -t 3`;
+- a `probe uart console` still open in another terminal receives the answers: detach it (Ctrl-]);
+- on a real board: the line rate (`--baud`), then the wiring (the adapter's TX to the target's
+  RX, and a common GND);
+- with `-t 0` the answer is waited for 0.1 s only: a slower one is printed by the next `uart read`
+  or `uart send`.
+
+**`probe: the connection closed after N.Ns, before the read was over`.** The connection was cut
+during `uart read` or `uart send`, after what came was printed; the exit status is 1. In order:
+
+- on a lab: the lab was stopped, restarted or timed out; start it again from its panel;
+- on a remote bridge: the bridge was stopped or killed, its device was unplugged, or the network
+  or the `ssh -L` tunnel dropped;
+- on a local adapter: another bridge took the device (see
+  [one bridge per device](../hardware/serial.md#one-bridge-per-device)), or it was unplugged: the
+  bridge then exits, and the next command starts a new one once the device is back.
+
+**`cannot connect: [Errno 111] Connection refused`.** Nothing listens on that port. On a lab,
+probe adds `(is the lab started, and is the port the one its panel shows?)`: start the lab, then
+copy the port from its panel again.
+
+**The prompt of your shell lands after the board's.** That was probe before 1.0.0rc2: update it.
+
+## From the tools you know
+
+| You would type | With probe |
+|---|---|
+| `screen /dev/ttyUSB0 115200` | `probe --backend serial --target /dev/ttyUSB0 uart console` |
+| type `help`, read the answer | `probe --backend serial --target /dev/ttyUSB0 uart send help` |
+| `cat /dev/ttyUSB0 > log.txt` | `probe --backend serial --target /dev/ttyUSB0 uart read -t 30 > log.txt` |

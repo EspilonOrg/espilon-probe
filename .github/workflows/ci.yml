@@ -1,22 +1,247 @@
 name: ci
 
+# The test gate on every push and pull request, and once a week so that a new bleak release is
+# met by the `bleak` job before a user meets it. Nothing here publishes anything: that is
+# release.yml, on a version tag, behind a human approval (RELEASING.md).
+#
+# Actions are pinned to a full commit sha (the tag it was read from is in the comment): a moved
+# tag cannot change what runs here.
+
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "17 5 * * 1"        # Monday 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # The suite, then what a player installs, on the three hosts players use. Linux-only or
+    # POSIX-only facilities (SocketCAN, a pty, POSIX signals to a child, /proc, /dev/zero)
+    # skip with the facility in the reason (tests/_host.py); what the client does instead on such
+    # a host, a one-line refusal, is tested on every host (tests/test_platforms.py) and from the
+    # installed entry point (.github/smoke_session.py).
+    name: test (${{ matrix.os }}, python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        os: [ubuntu-24.04, windows-2025, macos-15]     # fixed images, not a moving label
+        python-version: ["3.10", "3.11", "3.12", "3.13"]   # the classifiers in pyproject.toml
+    defaults:
+      run:
+        shell: bash          # Git Bash on Windows: one script for the three hosts, with pipefail
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install pytest, pinned by hash
+        run: python -m pip install --require-hashes -r .github/test-requirements.txt
+      # -rs prints every skip with its reason. Expected on Linux: the vcan0 tests (the `vcan` job
+      # runs them), bleak's contract (the `bleak` job), the hardware legs (no board on a runner).
+      # On macOS and Windows also every test that names a facility the host lacks.
+      # The suite runs from the source tree; the steps below test the installed wheel.
+      - name: Tests
+        env:
+          PYTHONPATH: src
+        run: python -m pytest tests/ -q -rs
+      - name: Install the build chain, pinned by hash
+        run: python -m pip install --require-hashes -r .github/release-requirements.txt
+      - name: Build the wheel and the sdist
+        run: |
+          rm -rf dist build src/espilon_probe.egg-info
+          python -m build --no-isolation
+          python -m twine check --strict dist/*
+      - name: The installed wheel (probe --version, demo, info over tcp://, stdlib only)
+        run: python scripts/smoke_wheel.py
+      - name: A player's session with the installed wheel (every verb over tcp://, pcap, refusals)
+        run: python .github/smoke_session.py
+
+  vcan:
+    # The socketcan backend on a real in-kernel CAN stack: a virtual CAN interface. Every step
+    # fails loud rather than skipping, so this job is green only if socketcan actually ran.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pytest, pinned by hash
+        run: python -m pip install --require-hashes -r .github/test-requirements.txt
+      - name: Bring up vcan0
+        run: |
+          # The hosted runner's kernel ships vcan in linux-modules-extra, not installed by default.
+          sudo apt-get update -q
+          sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" \
+            || echo "linux-modules-extra-$(uname -r) not installable; trying modprobe anyway"
+          if ! sudo modprobe vcan; then
+            echo "::error::no vcan kernel module on this runner (kernel $(uname -r)): socketcan cannot run here"
+            exit 1
+          fi
+          sudo ip link add dev vcan0 type vcan
+          sudo ip link set up vcan0
+          ip -details link show vcan0
+      - name: socketcan tests, none skipped
+        env:
+          PYTHONPATH: src
+        run: |
+          set -o pipefail   # without `shell: bash` a run step has no pipefail: tee would hide a failure
+          python -m pytest tests/test_socketcan_live.py tests/test_conformance_can.py \
+            tests/test_wirecheck.py -q -rs | tee vcan-pytest.log
+          if grep -qi "skipped" vcan-pytest.log; then
+            echo "::error::a socketcan test skipped although vcan0 is up"
+            exit 1
+          fi
+      - name: CAN conformance, virtual against vcan0
+        run: make conformance-can PYTHON=python
+      - name: wirecheck --strict against probe-bridge on vcan0
+        env:
+          PYTHONPATH: src
+        run: |
+          set -o pipefail   # wirecheck's verdict must not be hidden by the tee below
+          announce="$RUNNER_TEMP/bridge.json"
+          python -m espilon_probe.bridges --medium socketcan --endpoint vcan0 --idle-timeout 0 \
+            --announce "$announce" &
+          bridge=$!
+          trap 'kill "$bridge" 2>/dev/null || true' EXIT
+          for _ in $(seq 100); do [ -s "$announce" ] && break; sleep 0.1; done
+          port=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["port"])' "$announce")
+          frame=$(python -c 'from espilon_probe.protocols import can; print(can.encode_frame(0x123, bytes.fromhex("deadbeef")).hex())')
+          # The daemon was started with --announce, so it requires the session token of that file:
+          # wirecheck reads it, sends it, and its `token` check proves the guard refuses without it.
+          python -m espilon_probe.bridges.wirecheck --strict --inject-hex "$frame" \
+            --announce "$announce" "tcp://127.0.0.1:$port" | tee wirecheck.log
+          grep -q "^PASS  *token " wirecheck.log
+      - name: another user of the host cannot drive a bridge started for you, none skipped
+        # tests/test_bridge_cross_user.py needs root to drop a child to a second uid (`nobody`),
+        # which plays the other user: it finds the daemon's port in /proc/net/tcp and is refused.
+        # Without root it skips, so here a skip is a failure, as for the vcan tests.
+        run: |
+          set -o pipefail
+          sudo -E env "PATH=$PATH" PYTHONPATH=src python -m pytest tests/test_bridge_cross_user.py \
+            -q -rs -p no:cacheprovider | tee cross-user.log
+          if grep -qi "skipped" cross-user.log; then
+            echo "::error::the cross-user bridge test skipped although it ran as root"
+            exit 1
+          fi
+
+  bleak:
+    # The [hci] extra has a floor and no ceiling (pyproject.toml). This job runs the real bleak
+    # API the hci medium calls against the lowest supported bleak and the newest on PyPI.
+    name: bleak (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lowest
+            bleak: "bleak==0.21.*"
+            python-version: "3.11"
+          - name: newest
+            bleak: "bleak"
+            python-version: "3.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install -e ".[dev]"
-      - name: Tests
-        run: python -m pytest tests/ -q
+        env:
+          BLEAK_SPEC: ${{ matrix.bleak }}
+        run: |
+          python -m pip install --require-hashes -r .github/test-requirements.txt
+          python -m pip install --upgrade "$BLEAK_SPEC"   # unpinned on purpose: the newest bleak
+          python -m pip show bleak | head -2
+      - name: bleak contract, never skipped
+        env:
+          PROBE_REQUIRE_BLEAK: "1"
+          PYTHONPATH: src
+        run: python -m pytest tests/test_bleak_contract.py -q -rs
+      - name: hci medium against its stand-in, the real bleak installed
+        env:
+          PYTHONPATH: src
+        run: python -m pytest tests/test_hci_medium.py -q
+
+  package:
+    # What a user installs: build, strict metadata check, then the wheel in a fresh venv
+    # (`probe --version`, `probe demo`, `probe info` against the toy target, stdlib-only import);
+    # then the same commit built under umask 022 and 0002 must give the same bytes.
+    name: package (python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0              # make build takes its time from the history
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install the build chain, pinned by hash (as release.yml does)
+        run: python -m pip install --require-hashes -r .github/release-requirements.txt
+      - name: make check
+        run: make check PYTHON=python BUILD_FLAGS=--no-isolation
+      - name: the same bytes under umask 022 and 0002
+        run: make reproducible PYTHON=python BUILD_FLAGS=--no-isolation
+
+  docs:
+    # The documentation site: the CLI reference must be what the code generates, every command
+    # shown in the docs must still parse, the site must build with --strict (a broken link or a
+    # page off the nav fails), no hardware address may reach a page or an unchecked image, and a
+    # docs URL the code prints must exist. mkdocs comes from docs/requirements.txt (pinned by hash),
+    # never from pyproject.toml.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pytest and the site build, pinned by hash
+        run: >-
+          python -m pip install --require-hashes
+          -r .github/test-requirements.txt -r docs/requirements.txt
+      - name: CLI reference is fresh
+        run: python scripts/gen_cli_ref.py --check
+      - name: mkdocs build --strict
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+        run: mkdocs build --strict --site-dir "$RUNNER_TEMP/site"
+      - name: docs tests, none skipped
+        env:
+          PROBE_REQUIRE_MKDOCS: "1"
+          PYTHONPATH: src
+        run: |
+          set -o pipefail   # without `shell: bash` a run step has no pipefail: tee would hide a failure
+          python -m pytest tests/test_cli_reference_fresh.py tests/test_doc_examples_parse.py \
+            tests/test_docs_build.py tests/test_docs_no_device_identifiers.py tests/test_docs_theme.py \
+            tests/test_docs_images_manifest.py tests/test_docs_links_from_code.py \
+            tests/test_docs_review_v8.py -q -rs \
+            | tee docs-pytest.log
+          if grep -qi "skipped" docs-pytest.log; then
+            echo "::error::a docs test skipped although mkdocs is installed"
+            exit 1
+          fi

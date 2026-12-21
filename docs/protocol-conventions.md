@@ -1,161 +1,157 @@
-# Protocol design conventions (cross-cutting)
+---
+description: "The rules every probe protocol shares: options that apply or are refused, capture bounds and windows, pcap link types, transaction logs, errors and exit codes."
+search_fr: conventions, format des trames, champs
+search:
+  boost: 2
+---
 
-Shared rules every protocol module must obey. All seven protocols (BLE, CAN, UART, Zigbee,
-JTAG, SPI, sub-GHz) follow these. Read this before the per-protocol docs
-(`protocols/jtag.md`, `protocols/spi.md`, `protocols/subghz.md`).
+# Protocol conventions
 
-## 1. `capabilities()` is the gate
+The rules every protocol in `probe` follows. They are why one command set can cover a radio, a bus
+and a flash chip without surprising you.
 
-`capabilities().verbs` is the single source of truth for what a protocol offers. The CLI
-MUST consult it before dispatching any verb and hard-error clean if the verb is absent.
-There is no implicit "all core verbs always work" rule: a protocol that is not packet
-oriented does not advertise `sniff`/`replay`, and asking for them is a clean error, not a
-traceback.
+## 1. Verbs are offered, not assumed
 
-`verbs` lists both core verbs (`scan`, `sniff`, `inject`, `replay`) and protocol verbs
-(`jtag`, `spi`, `subghz`, ...) that the protocol actually supports. `info` already prints
-`verbs`; that print is now also contractual (it is the operator-visible gate).
+A target announces the verbs it serves; `probe info` prints them. A verb that is not announced is
+refused before anything is sent:
 
-Protocol verbs are addressed in `capabilities().verbs` by their TOP-LEVEL group name only
-(e.g. `jtag`, `spi`, `subghz`), matching how `gatt` and `can` appear today. The sub-command
-set (`jtag idcode`, `jtag dump`, ...) is fixed by the protocol module and the CLI parser;
-the backend does not need to enumerate every sub-verb in `verbs`.
-
-## 2. One clean error type: `ProbeError`
-
-Shared error type in `core/` (see contract-evolution below):
-
-```python
-# core/errors.py
-class ProbeError(Exception):
-    """Operator-facing, expected failure. The CLI prints `probe: {msg}` and exits non-zero.
-    Never a traceback. Used for: unsupported verb on this protocol, malformed argument that
-    only the protocol layer can judge, a target/transaction-level refusal."""
-```
-
-The CLI catch list becomes `(ProbeError, RuntimeError, OSError, ValueError)`. The
-"verb is meaningless on this protocol" case raises `ProbeError` with a message of the form:
-
-```
+```text
 probe: 'sniff' is not supported on protocol 'jtag' (supported: scan, jtag)
 ```
 
-`ProbeError` is distinct from `wire.ProtocolError` (a wire-framing fault, lower layer). A
-wire fault may be wrapped into a `ProbeError` for presentation, but they are not the same
-type.
+The same protocol can offer different verbs on different targets: a BLE lab that models the radio
+offers `sniff`, the `hci` backend does not. `probe info` is always the authority.
 
-Gating mechanism (where the check lives): the CLI, in `_dispatch`, looks up the verb against
-`backend.capabilities().verbs` BEFORE routing. A single helper:
+`scan` means "what is here" on every protocol, adapted to it: the advertising devices on BLE, the
+arbitration ids on CAN, the nodes on Zigbee, the active frequencies on sub-GHz, the TAPs of the
+scan chain on JTAG, the JEDEC id on SPI, the addresses that acknowledge on I2C, the port itself on
+UART.
 
-```python
-def _require_verb(caps, verb):           # cli.py
-    if verb not in caps.verbs:
-        raise ProbeError(f"'{verb}' is not supported on protocol "
-                         f"'{caps.protocol}' (supported: {', '.join(caps.verbs)})")
+## 2. Each shape keeps only the verbs that mean something
+
+| Shape | Core verbs | Protocols |
+|---|---|---|
+| `packet` | `scan`, `sniff`, `inject`, `replay` | CAN, Zigbee, sub-GHz, BLE on a radio lab |
+| `stream` | `scan`, then the `uart` verbs | UART |
+| `transaction` | `scan`, then the protocol's group | BLE GATT, JTAG, SPI, I2C |
+| `op_console` | `scan`, the group, and `uart read` for the console | ESP32 |
+
+There is no `sniff` on SPI or JTAG, because a master does not sniff the bus it drives, and no
+`inject` on a UART, because a byte stream has no frames: you `uart write`.
+
+## 3. Options are honoured or refused
+
+Every option a verb accepts either takes effect or is refused with exit status 2. None is
+silently dropped:
+
+- `--channel` must be one of the channels `probe info` lists;
+- `--cs` must be a chip-select the target announces (0 when it announces none);
+- `--freq`, `--mod`, `--rate` apply to sub-GHz only;
+- `--baud` applies to a UART line only.
+
+The one deliberate exception is a sub-GHz frequency the target does not list: a receiver can be
+tuned anywhere, so the command runs, with one warning naming the frequencies the target lists.
+
+## 4. Numbers
+
+Addresses, lengths, ids and register values take hex (`0x7df`, `0x1000`) or decimal. Data is
+hex without separators (`deadbeef`, `02010c`). An argument that does not parse is a usage error,
+never guessed. In output, addresses are printed in hex.
+
+## 5. Every capture is bounded
+
+`sniff` (and `can dump`) stops at the first of:
+
+- `-c N` frames;
+- `-t S` seconds;
+- 30 seconds, when you give neither, and 60 seconds when you give `-c` alone;
+- the end of the window plus 1 s, so a target that never ends the capture cannot hold the
+  terminal. The second is there to receive the frames the target captured at the very end of its
+  window, which it opened a moment after `probe` sent the request: none of them is lost.
+
+When the target cannot finish a capture (its device failed), the frames already received stay in
+the file and `probe` says the capture is partial, exit status 1.
+
+Reads are bounded the same way: 10 s for the handshake, 30 s per request (`ESP_PROBE_TIMEOUT`),
+and `uart read` stops after 1 s without a first byte (`-t`) and 8 MiB at most. Dumps are capped:
+16 MiB for `jtag dump`, 32 MiB for `spi dump` and `i2c dump`.
+
+## 6. Captures are standard pcap
+
+| Link type | Name | Protocol | Opens in tshark as |
+|---|---|---|---|
+| 227 | `LINKTYPE_CAN_SOCKETCAN` | CAN | CAN, decoded |
+| 256 | `LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR` | BLE (radio labs) | BLE link layer down to ATT |
+| 195 | `LINKTYPE_IEEE802_15_4_WITHFCS` | Zigbee / 802.15.4 | 802.15.4 and Zigbee |
+| 147 | `DLT_USER0` | sub-GHz | raw bytes: [8-byte header](protocols/subghz.md#the-capture-format) + payload |
+| 148 | `DLT_USER1` | SPI transaction log | raw bytes, layout below |
+| 149 | `DLT_USER2` | JTAG transaction log | raw bytes, layout below |
+| 150 | `DLT_USER3` | ESP32 transaction log | reserved; no 1.0 verb writes it |
+| 151 | `DLT_USER4` | I2C transaction log | raw bytes, layout below |
+
+`replay` reads the link type of the pcap and refuses one that is not the target's: a Zigbee capture
+never goes out on a CAN bus. Filter a capture with
+`tshark -r in.pcap -Y "<filter>" -F pcap -w out.pcap` before replaying part of it: without
+`-F pcap`, tshark writes pcapng, which probe refuses and names. A CAN capture written by probe 0.x
+(identifiers little-endian) is refused too, see [CAN](protocols/can.md#byte-order-of-can-identifiers).
+
+The `DLT_USER` range (147 to 162) is libpcap's space for private link types. Stock tshark shows
+these records as raw bytes unless you add a dissector; the layouts below are what one needs.
+
+## Transaction logs
+
+`jtag dump`, `spi dump` and `i2c dump` write a raw binary image; with `--pcap` they also log each
+transaction as one pcap record. All fields are little-endian.
+
+SPI (148), 12 bytes then the data:
+
+```text
+offset  size  field
+0       1     op           1 = id, 2 = read, 3 = write, 4 = reg, 5 = xfer
+1       1     cs           chip-select
+2       2     flags        bit 0 = response, bit 1 = error
+4       4     addr
+8       2     mosi_len
+10      2     miso_len
+12      ...   mosi bytes, then miso bytes
 ```
 
-This keeps the gate in ONE place and out of every backend. Backends still refuse defensively
-(an `op()` for an unknown verb returns/raises a clean error), but the CLI gate is the
-primary, content-agnostic guard.
+JTAG (149), 16 bytes then the payload:
 
-## 3. Shape taxonomy: PACKET vs BYTE-STREAM vs TRANSACTION/REGISTER
+```text
+offset  size  field
+0       1     op           1 = scan_chain, 2 = idcode, 3 = halt, 4 = resume,
+                           5 = read, 6 = write, 7 = reg
+1       1     tap
+2       2     flags        bit 0 = response, bit 1 = error
+4       4     addr
+8       4     value        written value, first word read, or IDCODE
+12      2     count        words read
+14      2     payload_len
+16      ...   payload      words read (u32 each), register blob, or IDCODEs
+```
 
-Every protocol declares exactly one primary shape. The shape decides which core verbs are
-meaningful:
+I2C (151), 8 bytes then the data:
 
-| Shape | Core verbs that apply | Core verbs gated OUT | Examples |
-|---|---|---|---|
-| PACKET (radio/bus) | scan, sniff, inject, replay | (none) | BLE, Zigbee, CAN, sub-GHz |
-| BYTE-STREAM | (none of the four) + protocol verbs | scan, sniff, inject, replay | UART |
-| TRANSACTION/REGISTER | scan (as bus enumerate, optional) + protocol verbs | sniff, replay, (usually inject) | JTAG, SPI, I2C |
+```text
+offset  size  field
+0       1     op           1 = read, 2 = write, 3 = reg
+1       1     addr         7-bit device address
+2       2     flags        bit 0 = response, bit 1 = error
+4       2     reg          register pointer
+6       2     length
+8       ...   data
+```
 
-Rationale for the new three:
+## 7. Errors
 
-- sub-GHz IS a radio: PACKET. All four core verbs apply, BOUNDED (see rule 4).
-- JTAG is a TAP state machine driven by request/response transactions. It is NOT
-  packet-sniffable in the radio sense. `sniff`/`replay` are gated OUT. `inject` is gated
-  OUT (a raw "frame" has no meaning; you issue scan-chain/IR/DR transactions instead).
-  `scan` is repurposed as bus enumeration (scan-chain / IDCODE discovery) and IS offered.
-- SPI is master-driven full-duplex transactions. Also TRANSACTION/REGISTER. `sniff`/`replay`
-  gated OUT by default (a probe acting as SPI MASTER does not passively sniff its own bus;
-  passive bus-sniffing is a different, real but separate, hardware mode and is NOT modeled in
-  v1). `inject` gated OUT. `scan` repurposed as device/JEDEC-ID enumeration and IS offered.
+Every failure is one `probe: ...` line on stderr, never a traceback, with the exit status listed in
+[Environment and exit codes](reference/environment.md#exit-status). `PROBE_DEBUG=1` shows the
+traceback. A refusal the protocol defines is reported in the protocol's
+own terms: an ATT error code on BLE, a failed `--expect` on UART.
 
-Do NOT bolt the four core verbs onto JTAG/SPI to look uniform. Uniformity is in the
-contract and the `op()` carrier, not in pretending a flash chip is a radio.
+## 8. Analysis stays in your tools
 
-## 4. The tool bounds every receive (client-side)
-
-Any capture/sniff verb MUST terminate on a client-enforced bound. The client passes
-`count`/`seconds` to the backend AND independently stops reading when EITHER is reached,
-plus a hard wall-clock `timeout`. A backend that never sends `SNIFF_END` must not hang the
-client.
-
-Mandatory rule for sub-GHz (the only new protocol with sniff):
-
-- At least one of `count` or `seconds` MUST be provided; if neither is given the CLI
-  supplies a default ceiling (`seconds = 30.0`) rather than capturing unbounded. State this
-  default in `info`/help.
-- The client loop stops at `frames_read >= count` OR `now - start >= seconds` OR
-  `now - start >= timeout` (timeout = `seconds + 5s` guard, or a fixed `60s` if only
-  `count` was given). Whichever fires first wins; the client then sends a stop and stops
-  reading regardless of further server frames.
-
-This is the bound the existing `sniff` fails to enforce. New protocols must not repeat it.
-
-## 5. pcap DLT is first-class
-
-Each PACKET protocol declares a `PCAP_DLT` and the emitted `Frame.raw` bytes MUST actually
-layer for that DLT (so the capture dissects in stock tools). TRANSACTION/REGISTER protocols
-do NOT emit a pcap from a capture verb (they have no capture verb); their transaction
-records are dumped to a deliberate artifact instead (see each doc).
-
-`replay` MUST validate the input pcap's DLT against the active protocol's `PCAP_DLT` and
-refuse with `ProbeError` on mismatch (you cannot replay an 802.15.4 capture onto a sub-GHz
-link). This check is added to the `replay` path generally.
-
-### DLT_USER allocation (probe-wide registry)
-
-There is no standard pcap linktype for JTAG, SPI, or a raw sub-GHz symbol/packet envelope
-that carries our metadata. We allocate from the `LINKTYPE_USER` range (147..162,
-`DLT_USER0..DLT_USER15`), which is the libpcap-sanctioned space for private link types.
-Allocations are recorded HERE so the two sides and the docs never drift:
-
-| DLT value | Name (this project) | Used by | Layered payload |
-|---|---|---|---|
-| 147 (USER0) | `DLT_USER_PROBE_SUBGHZ` | sub-GHz capture | 8-byte probe sub-GHz pseudo-header + raw demod payload |
-| 148 (USER1) | `DLT_USER_PROBE_SPI` | SPI transaction dump (optional pcap form) | SPI transaction record (see spi doc) |
-| 149 (USER2) | `DLT_USER_PROBE_JTAG` | JTAG transaction dump (optional pcap form) | JTAG transaction record (see jtag doc) |
-| 150..162 | reserved | future (I2C, SWD, ...) | - |
-
-DLT_USER carries no globally-registered dissector, so a stock tshark will show these as
-raw `USERn` bytes unless the operator loads a profile/Lua. That is acceptable and honest:
-for the TRANSACTION protocols the primary artifact is a human/JSON transaction log
-(see each doc), and the DLT_USER pcap is an OPTIONAL secondary form for operators who want
-one container. For sub-GHz the pseudo-header is documented so a trivial Lua dissector or
-`scapy` reader can decode it; we ship the layout, not a dissector.
-
-## 6. `op()` is the transaction carrier; no new core method needed
-
-The Backend contract already has `op(verb, **kwargs) -> dict`, used today by BLE `gatt.*`
-and UART `uart.*`. JTAG and SPI transactions are exactly this: a named request with args, a
-structured dict response. They route through `op()` over the existing wire `OP`/`OP_RESULT`
-messages. NO new contract method (no `transaction()`), NO new wire message type is required
-for JTAG/SPI to function.
-
-What IS needed (contract-evolution items, none are blockers for a first target):
-
-- C1. Add `core/errors.py::ProbeError` and wire the CLI catch + `_require_verb` gate (rule 2).
-- C2. Add a `shape` field to `Capabilities` (`"packet" | "stream" | "transaction"`) so the
-  CLI and `info` can reason about a protocol generically instead of hard-coding verb lists.
-  Defaulted to `"packet"` for backward compatibility with the existing four.
-- C3. Add an OPTIONAL `dump(out_path, fmt) -> int` convenience at the protocol layer for the
-  transaction protocols (JTAG memory dump, SPI flash dump). This is sugar built ON TOP of
-  `op()` (a loop of `op("spi.read", ...)`), NOT a new Backend method. It lives in
-  `protocols/spi.py` / `protocols/jtag.py`, mirroring `can.dump`.
-- C4. `replay` DLT-vs-session validation (rule 5) belongs in the shared replay path, not per
-  protocol.
-
-These are the only contract touch-points. The wire protocol (`core/wire.py`) is unchanged:
-`OP`/`OP_RESULT` already carry arbitrary `{verb, args}` / `{result}`, which is all the
-transaction protocols need.
+`probe` moves bytes and writes standard files: pcap captures and raw binary images. It does not
+decode payloads, crack keys or solve anything. tshark, Wireshark, `rtl_433`, `zbdsniff`, `binwalk`
+and your own scripts do that, on files they already read.

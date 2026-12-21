@@ -6,7 +6,8 @@ Verbs map straight onto the wire protocol. No analysis here; capture is standard
 
 Every request/response transaction is bounded by a client-side read timeout (ESP_PROBE_TIMEOUT
 seconds, default 30) so a silent or wedged target fails clean instead of hanging; `sniff` keeps
-its own separate bounded-capture budget.
+its own separate bounded-capture budget. The handshake (connect + WELCOME) has its own, shorter
+total budget (HANDSHAKE_TIMEOUT), so a stopped target fails fast on every verb, `info` included.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import socket
 import struct
 import time
 
+from .. import __version__
 from ..core import wire
 from ..core.backend import (
     UART_READ_DRAIN_CAP,
@@ -25,7 +27,8 @@ from ..core.backend import (
     Backend,
     Capabilities,
 )
-from ..core.errors import ProbeError
+from ..core.errors import ConnectionClosed, ProbeError
+from ..core.render import safe_text
 
 # Client-side ceiling for a single request/response transaction (info/scan/inject/replay and
 # every protocol op). A wedged or silent target must never hang the client: every control-path
@@ -35,23 +38,44 @@ from ..core.errors import ProbeError
 # bounded-capture budget (see below).
 TXN_DEFAULT_TIMEOUT = 30.0
 
+# Total budget for the handshake: TCP connect plus the WELCOME, as ONE deadline. Distinct from the
+# transaction budget above: a target that accepts the connection but never answers (a stopped
+# container behind a proxy, a wedged daemon) must not hold `probe info` for the full 30 s. A
+# shorter ESP_PROBE_TIMEOUT shortens it too; a longer one, or a disabled one, does not lengthen it.
+HANDSHAKE_TIMEOUT = 10.0
+
+# Added to the refusal of a bridge that requires a session token (wire.TOKEN_REFUSAL): such a
+# bridge was started by `probe` for one user, and is reached through the launcher, not its port.
+TOKEN_HINT = (" (a bridge probe started for its own use: reach it with --backend MEDIUM "
+              "--target DEVICE, not by its port)")
+
 # Hard client-side ceiling for a sniff when the operator gives neither count nor seconds.
 # The tool always stops on its own; it never trusts the bridge to end a capture.
 SNIFF_DEFAULT_SECONDS = 30.0
-# Wall-clock guard so a wedged/never-ending bridge can never hang the client. It is the
-# requested duration plus a small margin, or a fixed ceiling when only `count` was given.
+# The capture window when only `count` was given: wait up to this long for the N-th frame.
 SNIFF_COUNT_ONLY_TIMEOUT = 60.0
-SNIFF_TIMEOUT_MARGIN = 5.0
-# Grace window to consume the single trailing SNIFF_END a conformant bridge sends to terminate a
-# capture, once our own bound has tripped. The bridge sends it in the same burst as the frames, so
-# it is already buffered and the wait is effectively zero; this only caps how long we wait for a
-# bridge that omits it, so the client can never wedge here.
-SNIFF_END_DRAIN_GRACE = 0.5
+# Once its own window is over, the client keeps reading for at most this long: the frames the
+# server captured at the very end of the window (it started its window when the request arrived,
+# a moment after ours, and sends each slice as it ends) and the SNIFF_END that closes the capture.
+# Stopping at the window's end exactly lost those frames, already taken off the medium. A server
+# that never ends its capture costs this much and no more: the client can never wedge here.
+SNIFF_END_DRAIN_GRACE = 1.0
 # Extra head-room over a requested scan listen window before the control-path deadline trips. A
 # `scan -t 15` (or a long fob-collection window) legitimately holds the single SCAN transaction open
 # for the whole window; without this the default TXN_DEFAULT_TIMEOUT (30s) would cut a longer window
 # off mid-listen. It only ever EXTENDS the budget, never shrinks it below the normal txn deadline.
 SCAN_TXN_MARGIN = 5.0
+
+
+# The longest single socket wait handed to settimeout: Windows refuses a timeout past INT_MAX
+# milliseconds (about 24.8 days) with OverflowError, where POSIX takes far more. A bounded read
+# re-arms its wait before every read from its own deadline, so capping one wait at 11.5 days only
+# changes a deadline further away than that, and only by ending the read sooner.
+_MAX_SOCKET_WAIT = 1_000_000.0
+
+
+def _socket_wait(seconds: float) -> float:
+    return min(seconds, _MAX_SOCKET_WAIT)
 
 
 def _txn_timeout() -> float | None:
@@ -68,6 +92,38 @@ def _txn_timeout() -> float | None:
     except ValueError:
         return TXN_DEFAULT_TIMEOUT
     return val if val > 0 else None
+
+
+def _handshake_timeout() -> float:
+    """The handshake budget: HANDSHAKE_TIMEOUT, or the transaction budget when that is shorter."""
+    txn = _txn_timeout()
+    return HANDSHAKE_TIMEOUT if txn is None else min(HANDSHAKE_TIMEOUT, txn)
+
+
+def _check_wire_version(msg: dict) -> None:
+    """Refuse a WELCOME this v1 client cannot speak to.
+
+    No `version` (an early server) or 1 is v1, accepted. A higher integer is a newer, non-additive
+    wire: refuse it with the upgrade hint rather than talk v1 at it. Anything else (a string, a
+    bool, a float, zero or below) is not a version we can interpret, and is refused rather than
+    read as "probably 1": the version check must never pass on a value it did not understand."""
+    if "version" not in msg:
+        return
+    v = msg["version"]
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+        raise ProbeError(
+            f"target sent an unreadable wire protocol version ({safe_text(v, limit=40)})")
+    if v > wire.PROTO_VERSION:
+        raise ProbeError(
+            f"target speaks wire protocol v{v}, this client speaks v{wire.PROTO_VERSION}; "
+            "upgrade espilon-probe")
+
+
+def _as_dict(value) -> dict:
+    """`capabilities.meta`, which the contract says is an OBJECT, coerced: anything else (a string,
+    a list, null) is read as no metadata at all, so every reader of `meta` can call `.get` on it and
+    a key the target did not advertise in a readable form counts as not advertised."""
+    return value if isinstance(value, dict) else {}
 
 
 def _as_list(value) -> list:
@@ -99,6 +155,20 @@ def _max_read_bytes() -> int:
     return val if val > 0 else UART_READ_MAX_BYTES
 
 
+def _server_ends_streams(caps) -> bool:
+    """Whether the server declared that it ends streams in order on purpose: exactly the string
+    "close" in `capabilities.stream_end` (wire-protocol.md section 6.3). Absent, or anything else
+    (another word, another case, a bool, a list), is the strict rule: an unreadable declaration must
+    never turn a cut into a successful read."""
+    value = caps.get("stream_end") if isinstance(caps, dict) else None
+    return isinstance(value, str) and value == wire.STREAM_END_CLOSE
+
+
+# How probe-bridge words a HELLO it could not honour (bridges/server.py); for a local hardware
+# backend the rest of the message is the device's own refusal, shown without this prefix.
+_LOCAL_REFUSAL = "config or capabilities failed: "
+
+
 class StreamChannel:
     """A thin, stdlib-only duplex wrapper over an attached raw byte pipe.
 
@@ -115,9 +185,15 @@ class StreamChannel:
     `stream_read`, `uart send`, and the console cannot drift on how a read is bounded.
     """
 
-    def __init__(self, sock: socket.socket, backlog: bytes = b""):
+    def __init__(self, sock: socket.socket, backlog: bytes = b"", server_ends: bool = False):
         self._sock = sock
         self._backlog = backlog
+        # The server said `capabilities.stream_end: "close"`: it may end a stream in order once it
+        # has sent everything (wire-protocol.md section 6.3). False, the default, is the strict
+        # rule: any end the client did not make, before its read is over, is a cut.
+        self._server_ends = server_ends
+        self.opened = time.monotonic()          # when the stream was attached
+        self._started = self.opened             # reset by each drain, for ConnectionClosed.after
 
     def fileno(self) -> int:
         """The raw socket fd, for `select()`."""
@@ -133,9 +209,14 @@ class StreamChannel:
         return b
 
     def recv(self, bufsize: int = 65536) -> bytes:
-        """One raw socket recv. b"" means EOF (the bridge / medium closed - remote close). Meant to
-        be called only when `select()` reports the fd readable, so it does not block."""
-        return self._sock.recv(bufsize)
+        """One raw socket recv. b"" means the far end ended the connection, in order or by a reset
+        (the console, the one caller, has no read window: any end it did not ask for ends its
+        session, wire-protocol.md section 6.3). Meant to be called only when `select()` reports the
+        fd readable, so it does not block."""
+        try:
+            return self._sock.recv(bufsize)
+        except ConnectionError:
+            return b""
 
     def send(self, data: bytes) -> int:
         """Send raw bytes on the pipe (sendall). Returns len(data)."""
@@ -150,7 +231,11 @@ class StreamChannel:
         one `bytes`. It carries the same bounds (see `drain_into`); a caller that must not hold the
         whole read in memory (e.g. `uart read` -> stdout) uses `drain_into` with a streaming sink."""
         chunks: list[bytes] = []
-        self.drain_into(timeout, chunks.append, max_bytes=max_bytes)
+        try:
+            self.drain_into(timeout, chunks.append, max_bytes=max_bytes)
+        except ConnectionClosed as e:
+            e.received = b"".join(chunks)       # what came before the close, for the caller
+            raise
         return b"".join(chunks)
 
     def drain_into(self, timeout: float, sink, max_bytes: int | None = None) -> int:
@@ -182,10 +267,21 @@ class StreamChannel:
 
         Uses `select` + raw recv (never `settimeout` on the makefile, which poisons it after a
         timeout - "cannot read from timed out object" - and would break a second read on one
-        connection). Any bytes the framed STREAM_READY recv buffered are consumed first."""
+        connection). Any bytes the framed STREAM_READY recv buffered are consumed first.
+
+        HOW A STREAM ENDS (wire-protocol.md section 6.3): only the client ends a stream connection.
+        Any end of it this read sees, an orderly close or a reset, means the server, its medium, a
+        relay or the network went away before the read was over: ConnectionClosed, after the bytes
+        that came before it were fed to the sink. An orderly close is enough on purpose: a relay
+        (ssh -L, socat) turns the far side's reset into one, and a killed server sends no reset. A
+        quiet line and a closed connection are never the same answer. The one exception is a server
+        that declared `stream_end: "close"` (`server_ends`): for it, an orderly close after this
+        read's first byte ends the read like the idle gap does, with what came; before the first
+        byte, or a reset, it is still a cut."""
         if max_bytes is None:
             max_bytes = _max_read_bytes()
         start = time.monotonic()
+        self._started = start
         total_deadline = start + max(0.0, timeout) + UART_READ_DRAIN_CAP
         # First-byte wait is floored to one idle gap so an in-flight byte the bridge already sent is
         # received (not lost) even for `-t 0` / a too-short timeout.
@@ -210,6 +306,9 @@ class StreamChannel:
                 return total
         else:
             first = self._select_recv(min(first_wait, total_deadline - time.monotonic()))
+            if first is None:
+                # The stream ended before the read got anything: not a quiet line.
+                raise ConnectionClosed(time.monotonic() - self._started)
             if not first:
                 return total
             if emit(first):
@@ -219,15 +318,21 @@ class StreamChannel:
             if remaining <= 0:
                 break
             more = self._select_recv(min(UART_READ_IDLE_GAP, remaining))
+            if more is None:
+                if self._server_ends:
+                    break                   # a server that said so ended the stream after its data
+                raise ConnectionClosed(time.monotonic() - self._started)
             if not more:
                 break
             if emit(more):
                 break
         return total
 
-    def _select_recv(self, timeout: float) -> bytes:
+    def _select_recv(self, timeout: float) -> bytes | None:
         """One bounded raw read: wait up to `timeout` for readability, then a single recv. b"" on
-        timeout OR EOF (both stop a drain). `timeout <= 0` polls non-blocking."""
+        a timeout (a quiet line), None on an orderly end of the stream (the caller decides, see
+        `drain_into`), ConnectionClosed on a reset (the far end went away). `timeout <= 0` polls
+        non-blocking."""
         sock = self._sock
         if sock is None:
             return b""
@@ -238,11 +343,29 @@ class StreamChannel:
         if not ready:
             return b""
         try:
-            return sock.recv(65536)
+            data = sock.recv(65536)
         except (BlockingIOError, socket.timeout):
             return b""
         except OSError:
-            return b""
+            # A reset (ECONNRESET): the server, its medium or the network went away mid-stream.
+            raise ConnectionClosed(time.monotonic() - self._started) from None
+        return data if data else None
+
+
+def _require_accepted(reply: dict, expected: str, verb: str) -> None:
+    """Accept a relay-verb reply only when it is the one reply that means "done".
+
+    An ERROR frame is already raised by `_txn`. Beyond that, the reply must be of the `expected`
+    type, and must not carry a refusal (`ok: false`, an `error`, a `reason`): a target that answers
+    with anything else did not confirm the transmission, so the CLI must not print that it did."""
+    t = reply.get("t")
+    if t != expected:
+        raise ProbeError(f"unexpected reply to {verb} from target: '{safe_text(t, limit=40)}' "
+                         f"(expected '{expected}')")
+    reason = reply.get("error") or reply.get("reason")
+    if reply.get("ok") is False or reason:
+        raise ProbeError(f"{verb} refused by target"
+                         + (f" ({safe_text(reason, limit=200)})" if reason else ""))
 
 
 # The client-side label shown by `probe info` (Capabilities.transport). The tunnel client is
@@ -251,13 +374,21 @@ class StreamChannel:
 class VirtualBackend(Backend):
     _transport_label = "virtual"
 
-    def __init__(self, target: str | None = None, baud: int = 115200):
+    def __init__(self, target: str | None = None, baud: int | None = None):
         self.target = target or os.environ.get("ESP_PROBE")
+        # The line rate the operator asked for (`--baud`, or `probe use --baud`), or None: then
+        # HELLO.config carries no `baud` and a serial target keeps the rate it runs at.
         self.baud = baud
         self._sock: socket.socket | None = None
         self._r = None
         self._w = None
         self._caps: dict = {}
+        self.link_config: dict = {}      # extra HELLO.config keys (e.g. spi_hz), set by the CLI
+        self.server: str | None = None   # WELCOME.server when the target names itself (optional)
+        # HELLO.token: set only by a local launcher, from the announce file of the daemon it reached.
+        # A target given as tcp:// (--target, ESP_PROBE: a lab, any third-party server) never has
+        # one, so its HELLO stays the plain v1 one.
+        self.token: str | None = None
         self._stream = False        # True once this connection has upgraded to a raw byte pipe
         self._stream_buf = b""      # raw bytes the makefile buffered past STREAM_READY (see attach)
 
@@ -266,41 +397,87 @@ class VirtualBackend(Backend):
         if not t:
             raise RuntimeError(
                 "no target endpoint: set ESP_PROBE=tcp://host:port or pass --target")
+        if not t.strip():
+            # A blank ESP_PROBE (a blank --target or ESP_PROBE_TARGET is refused before this).
+            raise RuntimeError("the target is empty: set ESP_PROBE=tcp://host:port or pass "
+                               "--target tcp://host:port")
+        if t != t.strip():
+            raise RuntimeError(
+                f"bad endpoint '{safe_text(self.target, limit=80)}': spaces around it "
+                f"(expected tcp://host:port, as in '{safe_text(t.strip(), limit=80)}')")
         if t.startswith("tcp://"):
             t = t[len("tcp://"):]
         host, _, port = t.partition(":")
         if not port:
-            raise RuntimeError(f"bad endpoint {self.target!r}, expected tcp://host:port")
+            raise RuntimeError(
+                f"bad endpoint '{safe_text(self.target, limit=80)}', expected tcp://host:port")
         try:
+            # ASCII digits only: int() alone also takes "+80", " 80", "8_0" and non-ASCII digits.
+            if not (port.isascii() and port.isdigit()):
+                raise ValueError(port)
             port_num = int(port)
         except ValueError:
             raise RuntimeError(
-                f"bad endpoint {self.target!r}: port {port!r} is not a number "
+                f"bad endpoint '{safe_text(self.target, limit=80)}': port "
+                f"'{safe_text(port, limit=80)}' is not a number "
                 "(expected tcp://host:port)")
         if not 0 < port_num < 65536:
             raise RuntimeError(
-                f"bad endpoint {self.target!r}: port {port_num} out of range (1..65535)")
+                f"bad endpoint '{safe_text(self.target, limit=80)}': port {port_num} out of range (1..65535)")
         return host, port_num
+
+    def _hello_config(self) -> dict:
+        """The link settings sent in HELLO.config: the line rate when the operator asked for one,
+        plus any `link_config` keys the operator set (e.g. `spi_hz`). A setting nobody asked for is
+        not sent, so connecting never changes a live link (a serial relay applies `baud`)."""
+        config = {} if self.baud is None else {"baud": self.baud}
+        return {**config, **self.link_config}
 
     def open(self) -> None:
         host, port = self._endpoint()
-        sock = socket.create_connection((host, port), timeout=10)
+        budget = _handshake_timeout()
+        deadline = time.monotonic() + budget
+        silent = ProbeError(
+            f"target did not answer the handshake within {budget:g}s (is the target running?)")
         try:
-            timeout = _txn_timeout()
+            sock = socket.create_connection((host, port), timeout=budget)
+        except socket.timeout:
+            raise silent from None
+        try:
             r = sock.makefile("rb")
             w = sock.makefile("wb")
-            wire.send(w, wire.hello(config={"baud": self.baud}))
-            # Bound the WELCOME wait as a TOTAL deadline: a silent OR byte-dribbling target must
-            # not hang or slow-walk open() past the budget.
-            before = (None if timeout is None
-                      else self._deadline_reader(time.monotonic() + timeout, sock=sock))
+            wire.send(w, wire.hello(config=self._hello_config(),
+                                    client=f"espilon-probe/{__version__}", token=self.token))
+            # Bound the WELCOME wait by what is LEFT of the handshake budget, as a TOTAL deadline:
+            # a silent OR byte-dribbling target must not hang or slow-walk open() past it.
             try:
-                msg = wire.recv(r, before_read=before)
+                msg = wire.recv(r, before_read=self._deadline_reader(deadline, sock=sock))
             except socket.timeout:
-                raise RuntimeError(
-                    f"target went silent during handshake (no welcome within {timeout:g}s)")
+                # The connection was accepted, so something listens: a probe-bridge serves one
+                # session at a time, and the usual reason is another command still holding it
+                # (a capture waiting for its frames, a console left open).
+                raise ProbeError(
+                    f"target accepted the connection but did not answer the handshake within "
+                    f"{budget:g}s: the bridge may be busy serving another session (one client at "
+                    "a time: is another probe command still running?), or it is not a probe "
+                    "target") from None
+            refused = wire.error_text(msg)
+            if refused is not None:
+                # The target refused this connection and said why (a line rate the port does not
+                # take, a medium that failed): its reason, rendered safe, is the operator's line.
+                hint = TOKEN_HINT if refused == wire.TOKEN_REFUSAL else ""
+                if self._transport_label != "virtual" and refused.startswith(_LOCAL_REFUSAL):
+                    # The bridge probe started for a local device: what refused is the device
+                    # itself (`COM1 refuses 74880 baud 8N1: ...`), not a remote target.
+                    raise ProbeError(safe_text(refused[len(_LOCAL_REFUSAL):], limit=300))
+                raise ProbeError(f"target refused the connection: "
+                                 f"{safe_text(refused, limit=300)}{hint}")
             if not msg or msg.get("t") != wire.WELCOME:
                 raise RuntimeError("handshake failed (no welcome from target)")
+            _check_wire_version(msg)
+            if not isinstance(msg.get("capabilities", {}) or {}, dict):
+                # every reader of the capabilities calls .get on them: refuse here, cleanly
+                raise ProbeError("target sent malformed capabilities (expected an object)")
             sock.settimeout(None)            # reads/sniff must not inherit it; each bounds its own recv
         except Exception:
             try:
@@ -310,6 +487,9 @@ class VirtualBackend(Backend):
             raise                            # leave _sock None so the backend is not half-open
         self._sock, self._r, self._w = sock, r, w
         self._caps = msg.get("capabilities", {}) or {}
+        # A malformed `server` never fails the command: it is read as absent (an unnamed server).
+        server = msg.get("server")
+        self.server = server if wire.server_id_ok(server) else None
 
     def close(self) -> None:
         for f in (self._r, self._w):
@@ -331,7 +511,7 @@ class VirtualBackend(Backend):
         c = self._caps
         return Capabilities(protocol=c.get("protocol", ""), transport=self._transport_label,
                             channels=_as_list(c.get("channels")), verbs=_as_list(c.get("verbs")),
-                            shape=c.get("shape", "packet"), meta=c.get("meta", {}))
+                            shape=c.get("shape", "packet"), meta=_as_dict(c.get("meta")))
 
     def _txn(self, msg: dict, min_timeout: float | None = None) -> dict:
         wire.send(self._w, msg)
@@ -339,7 +519,8 @@ class VirtualBackend(Backend):
         if r is None:
             raise RuntimeError("connection closed by target")
         if r.get("t") == wire.ERROR:
-            raise RuntimeError(r.get("msg", "error"))
+            # The message is target text: rendered safe here, at the source, for every caller.
+            raise RuntimeError(safe_text(r.get("msg", "error"), limit=500) or "error")
         return r
 
     def _deadline_reader(self, deadline: float, sock: socket.socket | None = None):
@@ -360,7 +541,7 @@ class VirtualBackend(Backend):
             remaining = deadline - time.monotonic()
             if remaining <= 0.0:
                 raise socket.timeout("read deadline exceeded")
-            sock.settimeout(remaining)
+            sock.settimeout(_socket_wait(remaining))
 
         return before_read
 
@@ -417,7 +598,7 @@ class VirtualBackend(Backend):
         if items is None:
             return []
         if not isinstance(items, list):
-            raise RuntimeError(f"target returned non-list scan items {items!r}")
+            raise RuntimeError(f"target returned non-list scan items '{safe_text(items, limit=80)}'")
         return items
 
     def op(self, verb: str, **kwargs) -> dict:
@@ -461,7 +642,7 @@ class VirtualBackend(Backend):
         timeout = _txn_timeout()
         try:
             if timeout is not None:
-                self._sock.settimeout(timeout)
+                self._sock.settimeout(_socket_wait(timeout))
             self._sock.sendall(data)
         except socket.timeout:
             raise ProbeError(
@@ -483,7 +664,8 @@ class VirtualBackend(Backend):
         "duplex" for a write-then-read on ONE connection (a "write" attach sets the pump feed=False,
         so device RX is not fed back and the read sees nothing)."""
         self._attach_stream(mode)
-        ch = StreamChannel(self._sock, self._stream_buf)
+        ch = StreamChannel(self._sock, self._stream_buf,
+                           server_ends=_server_ends_streams(self._caps))
         self._stream_buf = b""            # ownership handed to the channel; do not re-consume
         return ch
 
@@ -502,50 +684,54 @@ class VirtualBackend(Backend):
         return self.stream_open("read").drain_into(timeout, sink)
 
     def inject(self, frame: bytes, channel: int | None = None) -> None:
-        self._txn({"t": wire.INJECT, "frame": frame.hex(), "channel": channel})
+        r = self._txn({"t": wire.INJECT, "frame": frame.hex(), "channel": channel})
+        _require_accepted(r, wire.ACK, "inject")
 
-    def replay(self, in_pcap: str, frame_filter: str | None = None) -> int:
+    def replay(self, in_pcap: str, frame_filter: str | None = None, rewrite=None,
+               can_id_order: str | None = None) -> int:
         """Re-transmit every frame in a pcap. Filter with stock tools (tshark -w) BEFORE
         replay and pass the filtered pcap; we deliberately do not reimplement a filter.
 
         The pcap's DLT is validated against the active protocol's DLT (convention C4): a
-        cross-protocol capture is refused, not blasted onto the wire."""
+        cross-protocol capture is refused, not blasted onto the wire. `rewrite`, when given, maps
+        each frame's bytes to the bytes to send (sub-GHz `--freq/--mod/--rate` header overrides);
+        it runs over EVERY frame before anything is sent, so a frame it refuses aborts the replay
+        with nothing half-transmitted."""
         from ..core.fields import as_int
         from ..core.frame import read_pcap_for_replay
-        frames = read_pcap_for_replay(in_pcap, self._caps.get("pcap_dlt"))
+        frames = read_pcap_for_replay(in_pcap, self._caps.get("pcap_dlt"), can_id_order)
+        if rewrite is not None:
+            frames = [rewrite(f) for f in frames]
         r = self._txn({"t": wire.REPLAY, "frames": [f.hex() for f in frames]})
+        _require_accepted(r, wire.REPLAYED, "replay")
         # `count` is backend-supplied: coerce it so a stringy/None value fails clean here rather
         # than being printed verbatim by the CLI (`replayed <junk> frame(s)`).
         return as_int(r.get("count", 0), "replay count")
 
-    def sniff(self, out_pcap: str, count=None, seconds=None, channel=None) -> int:
+    def sniff(self, out_pcap: str, count=None, seconds=None, channel=None, radio=None) -> int:
         """Capture frames to a pcap, BOUNDED entirely client-side.
 
         The tool stops on its own and never trusts the bridge to end the capture:
-          - if neither `count` nor `seconds` is given, a default ceiling applies
-            (`SNIFF_DEFAULT_SECONDS`) instead of capturing unbounded;
-          - the read loop stops at `frames_read >= count` OR elapsed >= `seconds` OR
-            elapsed >= a hard wall-clock `timeout`, whichever fires first;
-          - each recv is bounded by a TOTAL deadline (the remaining wall-clock budget), so a
-            bridge that stops sending OR dribbles one byte at a time cannot hold the client past
-            the advertised bound.
-        After the bound is reached the client stops reading regardless of further frames.
+          - if neither `count` nor `seconds` is given, a default window applies
+            (`SNIFF_DEFAULT_SECONDS`); with `count` alone the window is `SNIFF_COUNT_ONLY_TIMEOUT`;
+          - it reads until the bridge's SNIFF_END, `count` frames, or the window plus
+            `SNIFF_END_DRAIN_GRACE`, whichever comes first. The grace takes in the frames the
+            bridge captured at the very end of its window (it opened the window a moment after us);
+          - each recv is bounded by that TOTAL deadline, so a bridge that stops sending OR
+            dribbles one byte at a time cannot hold the client past the bound.
 
         A single malformed FRAME is skip-and-count: it is dropped, the capture keeps going, and
         the number of dropped frames is recorded in `self.dropped_frames` (surfaced by the CLI).
-        A hostile frame therefore never aborts or crashes a capture. Returns the number of good
-        frames written.
+        A hostile frame therefore never aborts or crashes a capture. A capture the bridge ends
+        with ERROR after some frames raises a ProbeError saying the file is partial. Returns the
+        number of good frames written.
         """
         from ..core.errors import ProbeError
         from ..core.frame import PcapWriter
 
         if count is None and seconds is None:
             seconds = SNIFF_DEFAULT_SECONDS
-        # Hard wall-clock guard, always finite, even in the count-only case.
-        if seconds is not None:
-            timeout = seconds + SNIFF_TIMEOUT_MARGIN
-        else:
-            timeout = SNIFF_COUNT_ONLY_TIMEOUT
+        window = seconds if seconds is not None else SNIFF_COUNT_ONLY_TIMEOUT
 
         # The capture's DLT must come from the bridge's advertised `pcap_dlt`. A silent
         # fallback here would write a capture under a guessed link type that `replay` (which
@@ -557,33 +743,30 @@ class VirtualBackend(Backend):
             raise ProbeError(
                 "target did not advertise a pcap link type (pcap_dlt); refusing to write a "
                 "capture under a guessed DLT that replay would reject")
-        wire.send(self._w, {"t": wire.SNIFF, "count": count, "seconds": seconds,
-                            "channel": channel})
+        msg = {"t": wire.SNIFF, "count": count, "seconds": seconds, "channel": channel}
+        if radio:
+            msg["radio"] = dict(radio)       # optional, additive: omitted it is the v1 message
+        wire.send(self._w, msg)
         start = time.monotonic()
+        # Read until the server's SNIFF_END; our own window plus the grace is the hard bound.
+        hard = start + window + SNIFF_END_DRAIN_GRACE
         n = 0
         dropped = 0              # malformed frames dropped under the skip-and-count policy
-        bound_reached = False    # our own count/seconds/timeout tripped (vs a quiet/closed bridge)
+        bound_reached = False    # our own count/time bound tripped (vs a quiet/closed bridge)
         saw_end = False          # the bridge's terminating SNIFF_END was already consumed in-loop
         self.dropped_frames = 0
         with PcapWriter(out_pcap, dlt) as pw:
             while True:
-                elapsed = time.monotonic() - start
                 if count is not None and n >= count:
                     bound_reached = True
                     break
-                if seconds is not None and elapsed >= seconds:
-                    bound_reached = True
-                    break
-                if elapsed >= timeout:
+                if time.monotonic() >= hard:
                     bound_reached = True
                     break
                 # Bound this single recv by the remaining wall-clock budget, as a TOTAL deadline
                 # (see _deadline_reader): a dribbling bridge cannot hold one recv past it.
-                recv_deadline = start + timeout
-                if seconds is not None:
-                    recv_deadline = min(recv_deadline, start + seconds)
                 try:
-                    m = wire.recv(self._r, before_read=self._deadline_reader(recv_deadline))
+                    m = wire.recv(self._r, before_read=self._deadline_reader(hard))
                 except (socket.timeout, OSError):
                     break            # bridge went quiet/dribbling; nothing left to realign
                 except wire.ProtocolError:
@@ -607,21 +790,32 @@ class VirtualBackend(Backend):
                     except (ProbeError, ValueError, struct.error):
                         dropped += 1
                         continue
+                    if not frame.ts > 0:
+                        # A server that does not stamp its frames (ts 0, as probe-bridge did before
+                        # 1.0.0rc1) gets the receive time, so the capture's time column means
+                        # something; a stamped frame keeps the server's time.
+                        frame.ts = time.time()
                     pw.write(frame)
                     n += 1
                 elif t == wire.SNIFF_END:
                     saw_end = True
                     break
                 elif t == wire.ERROR:
-                    raise RuntimeError(m.get("msg", "error"))
+                    # A capture the server could not finish ends with ERROR instead of SNIFF_END;
+                    # the frames before it are in the file, which is therefore partial.
+                    why = safe_text(m.get("msg", "error"), limit=500) or "error"
+                    if n:
+                        raise ProbeError(f"capture ended early, {out_pcap} holds the {n} frame(s) "
+                                         f"captured before it: {why}")
+                    raise RuntimeError(why)
         # A conformant bridge terminates every capture with exactly one inbound SNIFF_END. When our
-        # own bound (count/seconds/timeout) tripped first, that marker is still queued on the wire;
-        # consume it so the NEXT command on a PERSISTENT connection reads its own reply and not the
-        # stale marker. We deliberately do NOT send a SNIFF_END of our own: the bridge does not read
-        # while it streams a capture (an outbound stop cannot end one early), and older bridges
-        # reject the unknown inbound `sniff_end` type, which desyncs the session. It is inbound-only.
+        # count bound tripped first, that marker is still queued on the wire; consume it so the
+        # NEXT command on a PERSISTENT connection reads its own reply and not the stale marker. We
+        # deliberately do NOT send a SNIFF_END of our own: the bridge does not read while it
+        # streams a capture (an outbound stop cannot end one early), and older bridges reject the
+        # unknown inbound `sniff_end` type, which desyncs the session. It is inbound-only.
         if bound_reached and not saw_end:
-            dropped += self._drain_sniff_end(start, timeout)
+            dropped += self._drain_sniff_end(start, hard - start)
         try:
             self._sock.settimeout(None)
         except OSError:

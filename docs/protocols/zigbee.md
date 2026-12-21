@@ -1,82 +1,74 @@
-# Protocol: Zigbee / 802.15.4
+---
+description: "Scan 802.15.4 channels, capture Zigbee frames to pcap, inject and replay them, as KillerBee does."
+search_fr: réseau maillé, capture, trame, radio, domotique
+search:
+  boost: 6
+---
 
-**Status:** shape `packet`. The `virtual` backend works today, but it builds structurally shaped
-frames only (see section 4), not cryptographically valid ones; the real `killerbee` backend is not
-built yet.
+# Zigbee / 802.15.4
 
-Read `../protocol-conventions.md` first. This doc specifies `protocols/zigbee.py` and what a virtual
-backend must simulate; the same `probe scan`/`sniff`/`inject`/`replay` commands are designed to
-drive the future `killerbee` backend unchanged.
+IEEE 802.15.4 radio, the layer under Zigbee, Thread and 6LoWPAN: scan the channels, capture
+frames, inject one, replay a capture. This is what you do with KillerBee (`zbdump`, `zbreplay`)
+and an ApiMote or a CC2531.
 
-## 1. What it models
+!!! lab "Try it on an Espilon lab"
+    The [Zigbee On/Off and Network-Key Recovery](https://learn.espilon.net/learn/labs/lab-zigbee-onoff) lab on Espilon Learn
+    runs this protocol. Start the lab, then point `probe` at the port its panel shows. Against the
+    lab, the commands of this page run without `--backend` and `--target`.
 
-An operator with an 802.15.4 sniffer (ApiMote / CC2531) working Zigbee traffic:
+    ```console
+    $ export ESP_PROBE=tcp://espilon.net:PORT
+    $ probe info
+    $ probe scan
+    $ probe sniff -w mesh.pcap -t 10
+    ```
 
-- scan for active channels / nodes,
-- sniff 802.15.4 PDUs to a pcap,
-- inject a crafted frame,
-- replay captured frames.
+    `PORT` is the number on the lab's panel. In PowerShell, the first line is:
 
-This is a pure PACKET protocol with NO protocol verb group: analysis of the capture stays in the
-operator's stock tools (`zbdsniff`, tshark with the `zigbee_pc_keys` store). The core verbs carry
-raw 802.15.4 PDUs unchanged; frame layering is the target server's responsibility.
+    ```powershell
+    $env:ESP_PROBE="tcp://espilon.net:PORT"
+    ```
 
-Tradecraft mapping:
-
-| Real tool | probe verb |
+| Property | Value |
 |---|---|
-| `killerbee zbdump` capture | `probe sniff -w cap.pcap` |
-| replay a capture | `probe replay -r cap.pcap` |
-| inject a crafted frame | `probe inject --hex ...` |
-| `zbdsniff` / tshark decode | (operator's own tools, on the pcap) |
+| Shape | `packet` |
+| Verbs | `scan`, `sniff`, `inject`, `replay` |
+| Real backend | none in 1.0: virtual targets only (`killerbee` is on the [Roadmap](../roadmap.md)) |
+| Capture link type | 195, `LINKTYPE_IEEE802_15_4_WITHFCS`, dissected by tshark and Wireshark |
+| Reference | [core verbs](../reference/cli/core.md) |
 
-## 2. Shape and verb set
+## Scan, sniff, inject
 
-Shape: PACKET. `capabilities.shape == "packet"`. Core `scan`/`sniff`/`inject`/`replay` only; there
-is no `op` group.
+```console
+$ probe info
+$ probe scan
+$ probe sniff -w mesh.pcap -t 10
+$ probe sniff -w mesh.pcap -c 50 --channel 15
+$ probe inject --hex 4188013412ffff0000 --channel 15
+$ probe replay -r mesh.pcap
+```
 
-Core verbs:
+- `probe info` lists the channels the target offers (11 to 26 for 2.4 GHz). `--channel` picks
+  one; a channel outside that list is refused.
+- `scan` lists the nodes heard: name, short address, signal strength, PAN id.
+- A frame is the on-air PDU including its FCS, exactly what the pcap holds.
 
-| Core verb | Zigbee | Notes |
-|---|---|---|
-| `scan` | OFFERED | enumerate active channels / nodes |
-| `sniff` | OFFERED, BOUNDED | 802.15.4 PDUs -> pcap; client enforces count / seconds |
-| `inject` | OFFERED | transmit one raw 802.15.4 frame |
-| `replay` | OFFERED | re-transmit captured frames; DLT-vs-session validated |
+## Analysis
 
-No protocol verbs: `capabilities().verbs` lists only the core packet verbs. Analysis lives in stock
-tools, not in the client.
+There is no Zigbee verb group on purpose: analysis stays in your tools. Open the capture in
+Wireshark, give it the network key in the Zigbee protocol preferences to decrypt, or feed it to
+`zbdsniff` to look for a key in transit.
 
-## 3. DLT and capture representation
+## Known limit of virtual targets
 
-Captures use `DLT_IEEE802_15_4_WITHFCS` (195), so a pcap dissects as 802.15.4 in wireshark/tshark
-and feeds `zbdsniff`. The `raw` bytes on the wire are the on-air PDU (including the FCS). `replay`
-validates the capture DLT against the active protocol and refuses a non-802.15.4 pcap with
-`ProbeError` (rule 5).
+The virtual Zigbee targets build frames with the right 802.15.4 structure and FCS, so they dissect,
+but not with valid Zigbee network encryption: a capture from a virtual target does not decrypt.
+A target that needs real AES-CCM* frames is on the [Roadmap](../roadmap.md).
 
-## 4. What a virtual target must simulate
+## From the tools you know
 
-A virtual target exposes an 802.15.4 emitter model that builds MAC frames the operator's tools can
-key on:
-
-- MAC frames with a valid FCF / command-id and FCS, shaped like 802.15.4 so tshark and `zbdsniff`
-  parse the structure.
-- Honest fidelity limit: the virtual side today builds **structurally shaped** frames, not a real
-  NWK/APS stack with valid `AES-CCM*` crypto. Frames look like 802.15.4 but are not cryptographically
-  valid, so a capture does not actually decrypt in `zbdsniff`/tshark. A faithful join-and-decrypt
-  scenario needs a real NWK/APS + `AES-CCM*` builder (a valid Transport-Key command encrypted under
-  the Trust-Center link key, NWK frames with a real frame counter under the network key, correct
-  FCS); getting `CCM*` exactly right is required, because a wrong `CCM*` means the tool will not
-  decrypt, which is worse than an obviously placeholder frame. That builder is not shipped yet.
-
-Same-commands-transfer note: the identical `probe scan`/`sniff`/`inject`/`replay` commands are meant
-to run against the real `killerbee` backend (a `probe-bridge --medium killerbee` over an ApiMote /
-CC2531), which relays raw 802.15.4 PDUs. The protocol module and CLI do not change; only the backend
-swaps. A real bridge (and the crypto builder) is what would make a captured pcap decrypt end to end.
-
-## 5. Contract items touched
-
-- `Capabilities.shape` - Zigbee sets `shape="packet"`, with no `op` group.
-- `replay` DLT-vs-session validation (must reject a non-195 pcap).
-- The sniff client-bound (rule 4).
-- No new Backend method and no new wire message type: `sniff`/`inject`/`replay` cover Zigbee.
+| You would type | With probe |
+|---|---|
+| `zbstumbler` | `probe scan` |
+| `zbdump -c 15 -w mesh.pcap` | `probe sniff -w mesh.pcap -t 30 --channel 15` |
+| `zbreplay -c 15 -r mesh.pcap` | `probe replay -r mesh.pcap` |

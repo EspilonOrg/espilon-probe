@@ -1,0 +1,12 @@
+# The sdist is the source a packager builds from and tests: everything the suite reads, so that
+# `PYTHONPATH=src python -m pytest tests/` passes inside an unpacked sdist (the release tests read
+# the workflows and .github files). Not shipped: the demo recordings and the repository templates.
+graft tests
+graft conformance
+graft docs
+graft contrib
+graft scripts
+graft .github/workflows
+include .github/allowed_signers .github/release-requirements.txt .github/test-requirements.txt
+include ARCHITECTURE.md CHANGELOG.md CONTRIBUTING.md RELEASING.md SECURITY.md Makefile mkdocs.yml
+global-exclude __pycache__ *.py[cod] *.pcap *.cap

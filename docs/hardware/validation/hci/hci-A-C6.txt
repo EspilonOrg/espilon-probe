@@ -1,0 +1,229 @@
+Script started on 2026-12-19 17:32:26+01:00 [COMMAND="./runbook-A-C6.sh" <not executed on terminal>]
+
+### W00 témoin série (lecture seule) : ouverture du daemon série avant tout BLE
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+rc=0 t=1.16
+
+### H01 info sans cible, puis avec cible
+$ probe --backend hci info
+backend: hci   protocol: ble   shape: transaction   channels:    verbs: scan,gatt   server: probe-bridge/0.1.0
+rc=0 t=0.22
+$ probe --backend hci --target probe-gatt info
+backend: hci   protocol: ble   shape: transaction   channels:    verbs: scan,gatt   server: probe-bridge/0.1.0
+rc=0 t=0.19
+
+### H02 scan -t 5 (filtré : seule la cible reste)
+$ probe --backend hci scan -t 5 | python3 -I ./masque.py
+name                       addr               rssi  mfg
+probe-gatt                 [masked]  -65   ffff70696c6f74
+<autre appareil, masque>
+<autre appareil, masque>
+<autre appareil, masque>
+<autre appareil, masque>
+[filtre: 4 ligne(s) d'autres appareils masquee(s)]
+rc=0 t=5.36
+
+### H03 scan -t 1 ; -t 8 ; ESP_PROBE_SCAN_SECS=2 ; -t 8 -c 1
+$ probe --backend hci scan -t 1 | python3 -I ./masque.py
+name                       addr               rssi  mfg
+probe-gatt                 [masked]  -64   ffff70696c6f74
+<autre appareil, masque>
+[filtre: 1 ligne(s) d'autres appareils masquee(s)]
+rc=0 t=1.13
+$ probe --backend hci scan -t 8 | python3 -I ./masque.py
+name                       addr               rssi  mfg
+probe-gatt                 [masked]  -65   ffff70696c6f74
+<autre appareil, masque>
+<autre appareil, masque>
+<autre appareil, masque>
+<autre appareil, masque>
+<autre appareil, masque>
+<autre appareil, masque>
+[filtre: 6 ligne(s) d'autres appareils masquee(s)]
+rc=0 t=8.15
+$ ESP_PROBE_SCAN_SECS=2 probe --backend hci scan | python3 -I ./masque.py
+name                       addr               rssi  mfg
+<autre appareil, masque>
+probe-gatt                 [masked]  -65   ffff70696c6f74
+<autre appareil, masque>
+<autre appareil, masque>
+<autre appareil, masque>
+<autre appareil, masque>
+[filtre: 5 ligne(s) d'autres appareils masquee(s)]
+rc=0 t=2.13
+$ probe --backend hci scan -t 8 -c 1 | python3 -I ./masque.py
+name        addr               rssi  mfg
+probe-gatt  [masked]  -64   ffff70696c6f74
+[filtre: 0 ligne(s) d'autres appareils masquee(s)]
+rc=0 t=0.30
+
+### H04 gatt enum
+$ probe --backend hci --target probe-gatt gatt enum | tee H04-enum.out
+0x000c  00002b29-0000-1000-8000-00805f9b34fb  read,write
+0x000a  00002b3a-0000-1000-8000-00805f9b34fb  read
+0x0007  00002a05-0000-1000-8000-00805f9b34fb  indicate
+0x000f  00000002-e5b1-4f00-9c00-70726f626500  read
+0x0014  00000012-e5b1-4f00-9c00-70726f626500  read
+0x0012  00000011-e5b1-4f00-9c00-70726f626500  write-without-response,write
+rc=0 t=2.11
+handles releves: fw=0x000f unlock=0x0012 secret=0x0014
+props par uuid:
+  00000002-e5b1-4f00-9c00-70726f626500 -> read
+  00000011-e5b1-4f00-9c00-70726f626500 -> write-without-response,write
+  00000012-e5b1-4f00-9c00-70726f626500 -> read
+
+### H05 bande gatt_smoke à la main, un seul lien
+$ probe --backend hci --target probe-gatt gatt read 0x000f
+pilot-1
+rc=0 t=0.38
+$ probe --backend hci --target probe-gatt gatt read 0x0012
+probe: op 'gatt.read' failed: gatt read failed: (<BleakGATTProtocolErrorCode.READ_NOT_PERMITTED: 2>, 'GATT Protocol Error: Read Not Permitted')
+rc=1 t=0.18
+$ probe --backend hci --target probe-gatt gatt write 0x000f 01
+probe: op 'gatt.write' failed: gatt write failed: (<BleakGATTProtocolErrorCode.WRITE_NOT_PERMITTED: 3>, 'GATT Protocol Error: Write Not Permitted')
+rc=1 t=0.17
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+00000000
+rc=0 t=0.18
+$ probe --backend hci --target probe-gatt gatt write 0x0012 aabbccdd
+ok
+rc=0 t=0.17
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+00000000
+rc=0 t=0.17
+$ probe --backend hci --target probe-gatt gatt write 0x0012 01020304
+ok
+rc=0 t=0.18
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+pilot-secret
+rc=0 t=0.18
+$ daemons
+run/espilon-probe/[masked].json: {"port": 34843, "pid": 682769}
+run/espilon-probe/[masked].json: {"port": 42843, "pid": 682777}
+run/espilon-probe/[masked].json: {"port": 45237, "pid": 682757}
+rc=0 t=0.01
+
+### W05 témoin série après H05
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+I (243391) probe-gatt: connected (conn 0), locked
+I (245851) probe-gatt: unlocked (conn 0)
+rc=0 t=0.24
+
+### H06 arrêt du daemon par PID exact, nouveau lien verrouillé
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=682777 (PID exact du rendez-vous)
+pid 682777 retire
+rc=0 t=3.03
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+00000000
+rc=0 t=1.50
+
+### W06 témoin série après H06
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+I (249361) probe-gatt: disconnected; reason=0x213, relocked
+I (249951) probe-gatt: connected (conn 0), locked
+rc=0 t=0.27
+
+### H07 lien neuf ; write --no-response ; lecture ; write avec réponse (témoin btmon NON JOUÉ : root)
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=683561 (PID exact du rendez-vous)
+pid 683561 retire
+rc=0 t=2.11
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+00000000
+rc=0 t=1.37
+$ probe --backend hci --target probe-gatt gatt write --no-response 0x0012 01020304
+ok
+rc=0 t=0.10
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+pilot-secret
+rc=0 t=0.23
+$ probe --backend hci --target probe-gatt gatt write 0x0012 01020304
+ok
+rc=0 t=0.18
+$ probe --backend hci --target probe-gatt gatt read 0x0014
+pilot-secret
+rc=0 t=0.20
+
+### W07 témoin série après H07
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+I (253231) probe-gatt: disconnected; reason=0x213, relocked
+I (253741) probe-gatt: connected (conn 0), locked
+I (254801) probe-gatt: unlocked (conn 0)
+rc=0 t=0.25
+
+### H09 lecture par UUID
+$ probe --backend hci --target probe-gatt gatt read 00000002-e5b1-4f00-9c00-70726f626500
+pilot-1
+rc=0 t=0.20
+
+### H08 lecture par adresse (daemon probe-gatt arrêté d'abord : un seul lien à la fois)
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=683808 (PID exact du rendez-vous)
+pid 683808 retire
+rc=0 t=2.52
+$ probe --backend hci --target [masked] gatt read 0x000f
+pilot-1
+rc=0 t=1.81
+$ probe --backend hci --target [masked] gatt enum
+0x000a  00002b3a-0000-1000-8000-00805f9b34fb  read
+0x000c  00002b29-0000-1000-8000-00805f9b34fb  read,write
+0x0007  00002a05-0000-1000-8000-00805f9b34fb  indicate
+0x000f  00000002-e5b1-4f00-9c00-70726f626500  read
+0x0012  00000011-e5b1-4f00-9c00-70726f626500  write-without-response,write
+0x0014  00000012-e5b1-4f00-9c00-70726f626500  read
+rc=0 t=0.09
+$ stop_d hci [masked]
+# arrêt du daemon hci '[masked]' pid=683986 (PID exact du rendez-vous)
+pid 683986 retire
+rc=0 t=2.00
+
+### W08 témoin série après H08
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1
+I (258361) probe-gatt: disconnected; reason=0x213, relocked
+I (259341) probe-gatt: connected (conn 0), locked
+I (262231) probe-gatt: disconnected; reason=0x213, relocked
+rc=0 t=0.24
+
+### H10 cible absente
+$ probe --backend hci --target absent-xyz gatt enum
+probe: op 'gatt.enum' failed: no advertising BLE peripheral named 'absent-xyz' found
+rc=1 t=8.30
+$ stop_d hci absent-xyz
+# arrêt du daemon hci 'absent-xyz' pid=684121 (PID exact du rendez-vous)
+pid 684121 retire
+rc=0 t=0.16
+
+### H12 sniff refusé
+$ probe --backend hci sniff -w x.pcap -t 2
+probe: 'sniff' is not supported on protocol 'ble' (supported: scan)
+rc=1 t=0.10
+$ ls -l x.pcap 2>&1
+ls: cannot access 'x.pcap': No such file or directory
+rc=2 t=0.00
+$ probe --backend hci --target probe-gatt sniff -w x.pcap -t 2
+probe: 'sniff' is not supported on protocol 'ble' (supported: scan, gatt)
+rc=1 t=0.23
+$ ls -l x.pcap 2>&1
+ls: cannot access 'x.pcap': No such file or directory
+rc=2 t=0.00
+$ stop_d hci probe-gatt
+# arrêt du daemon hci 'probe-gatt' pid=684285 (PID exact du rendez-vous)
+pid 684285 retire
+rc=0 t=0.17
+
+### H13 sans l'extra (venv-hci-nu, rendez-vous séparé run-nu)
+$ PATH=p6/venv-hci-nu/bin:/usr/bin:/bin ESPILON_PROBE_RUNTIME=p6/hci/run-nu probe --backend hci scan
+probe: cannot connect: loopback hci bridge for 'any' exited before announcing (code 1): probe-bridge: the hci BLE medium needs the optional [hci] extra: pip install 'espilon-probe[hci]' (bleak over BlueZ), a Bluetooth adapter, and the peripheral. The virtual GATT leg needs none of these - use `probe --backend virtual`.
+rc=1 t=0.21
+$ PATH=p6/venv-hci-nu/bin:/usr/bin:/bin ESPILON_PROBE_RUNTIME=p6/hci/run-nu probe --backend hci --target probe-gatt gatt enum
+probe: cannot connect: loopback hci bridge for 'probe-gatt' exited before announcing (code 1): probe-bridge: the hci BLE medium needs the optional [hci] extra: pip install 'espilon-probe[hci]' (bleak over BlueZ), a Bluetooth adapter, and the peripheral. The virtual GATT leg needs none of these - use `probe --backend virtual`.
+rc=1 t=0.18
+
+### FIN daemons restants
+$ daemons
+run/espilon-probe/[masked].json: {"port": 34843, "pid": 682769}
+run/espilon-probe/[masked].json: {"port": 45237, "pid": 682757}
+rc=0 t=0.00
+
+Script done on 2026-12-19 17:33:14+01:00 [COMMAND_EXIT_CODE="0"]

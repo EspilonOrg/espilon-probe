@@ -1,0 +1,9 @@
+# title: A CAN bus to a pcap, read with tshark, then a request and its answer
+# hold: 3
+target: can_target
+$ export ESP_PROBE=tcp://127.0.0.1:41001
+$ probe sniff -w bus.pcap -t 1
+$ tshark -r bus.pcap -Y "can.id == 0x0c0" | head -4
+$ probe can send 0x7df 02010c
+$ probe can dump -w answer.pcap -c 20
+$ tshark -r answer.pcap -Y "can.id == 0x7e8"

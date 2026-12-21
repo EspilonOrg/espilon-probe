@@ -4,7 +4,7 @@ This is the classic-ESP32 firmware counterpart of the virtual UART Console refer
 `conformance/console.py`. It presents a raw UART console whose **observable bytes are identical** to
 the Python model, so the fidelity conformance diff can be run against real silicon:
 
-```
+```text
 probe --backend serial --target <console-port>     # this firmware
    ==  (byte-for-byte)  ==
 probe --backend virtual                            # conformance/console.py
@@ -82,19 +82,44 @@ precedes it (see below).
 
 ## Build / flash
 
+ESP-IDF v5.3.2. Build each variant in its OWN build directory with its own `sdkconfig`: the
+`CONSOLE_ON_UART0` cache variable and the target both persist in a build tree, and the project
+directory stays clean.
+
+| Variant | Target | Console line | Build |
+|---|---|---|---|
+| default | `esp32` | UART2, GPIO17 (TX) / GPIO16 (RX), your USB-TTL adapter | `idf.py -B build-uart2 -DSDKCONFIG=build-uart2/sdkconfig build` |
+| one cable | `esp32` | UART0, the board's own USB-UART bridge | `idf.py -B build-uart0 -DSDKCONFIG=build-uart0/sdkconfig -DCONSOLE_ON_UART0=1 build` |
+| C6 native USB | `esp32c6` | built-in USB-Serial-JTAG, `303a:1001`, `/dev/ttyACM*` | `idf.py -B build-c6 -DSDKCONFIG=build-c6/sdkconfig -DIDF_TARGET=esp32c6 build` |
+| C6 UART port | `esp32c6` | UART0 (GPIO16 TX / GPIO17 RX), the board's USB-UART bridge if it has one | `idf.py -B build-c6-uart0 -DSDKCONFIG=build-c6-uart0/sdkconfig -DIDF_TARGET=esp32c6 -DCONSOLE_ON_UART0=1 build` |
+
 ```
-source ~/esp-idf/export.sh          # IDF v5.3.2, target esp32
-idf.py set-target esp32             # already captured in sdkconfig.defaults
-idf.py build                        # default: console on UART2 (GPIO17/16)
-idf.py -p /dev/ttyUSB0 flash        # flash over the ESP32's own USB (UART0)
+source ~/esp-idf/export.sh
+idf.py -B build-uart2 -DSDKCONFIG=build-uart2/sdkconfig build
+idf.py -B build-uart2 -DSDKCONFIG=build-uart2/sdkconfig -p /dev/ttyUSB0 flash
 ```
 
-One-cable UART0 variant (console on the USB port):
+`-DCONSOLE_ON_UART0=1`, with a value: a bare `-DCONSOLE_ON_UART0` is not a valid CMake definition.
+`main/CMakeLists.txt` turns the cache variable into the C macro the source tests; without that the
+UART0 branch of `uart_console.c` could not be reached. A build can be checked without a board: the
+UART2 object calls `uart_set_pin`, the UART0 object does not, the C6 native-USB object calls
+`usb_serial_jtag_driver_install` and no UART driver.
 
-```
-idf.py build -DCONSOLE_ON_UART0
-idf.py -p /dev/ttyUSB0 flash
-```
+**ESP32-C6.** The C6 has no UART2, so its default is the USB-Serial-JTAG port every C6 has on
+GPIO12/13 (the connector marked USB on a two-port DevKitC-1, the only connector on most small C6
+boards). The firmware owns that port through the `usb_serial_jtag` driver, never through stdio, and
+`sdkconfig.defaults.esp32c6` detaches the IDF console from it (no primary, no secondary console). A
+two-port board's other connector (UART, a USB-UART bridge chip) is the `CONSOLE_ON_UART0` variant;
+which connector the board has is the one thing to check on the board itself. On USB-Serial-JTAG the
+baud rate is not a bit clock: any `--baud` reads clean, so the wrong-baud garble check does not apply,
+and `--reset-on-open` drives the chip reset through the port's own RTS/DTR logic (whether the port
+stays enumerated across that reset is a hardware observation, not something this repo asserts).
+
+**Never touch an eFuse.** `sdkconfig.defaults.esp32c6` pins `CONFIG_BOOT_ROM_LOG_ALWAYS_ON=y`: every
+other choice of that option burns an eFuse at the first boot. Before any flash, the produced
+`sdkconfig` must not set `CONFIG_SECURE_BOOT`, `CONFIG_SECURE_FLASH_ENC_ENABLED` or
+`CONFIG_EFUSE_VIRTUAL` to `y`, nor any `CONFIG_BOOT_ROM_LOG_` other than `ALWAYS_ON`;
+`tests/test_hardware_firmware_safety.py` holds the defaults files to that.
 
 ## Pairing with the conformance harness (real-hardware leg)
 
@@ -104,10 +129,14 @@ physical board, and the shipped client is invoked as `probe --backend serial --t
 asserts the two RX byte streams are equal and that every `expect` in `tapes/uart_smoke.json` is present
 on both sides:
 
+UART2 through a USB-TTL adapter, the UART0 variant (one cable), an ESP32-C6 on its native
+USB-Serial-JTAG port, and the UART0 variant with the wrong-baud garble assertion:
+
 ```
-make conformance-uart-real TARGET=/dev/ttyUSB1              # UART2 via a USB-TTL adapter
-make conformance-uart-real TARGET=/dev/ttyUSB0              # UART0 variant (one cable)
-make conformance-uart-real TARGET=/dev/ttyUSB0 GARBLE=57600 # + wrong-baud garble assertion
+make conformance-uart-real TARGET=/dev/ttyUSB1
+make conformance-uart-real TARGET=/dev/ttyUSB0
+make conformance-uart-real TARGET=/dev/ttyACM0
+make conformance-uart-real TARGET=/dev/ttyUSB0 GARBLE=57600
 ```
 
 **Bring-up ordering (load-bearing).** The banner is emitted once at device boot and must be captured
@@ -136,6 +165,9 @@ ESP32-S3/C3/C6); it is silenced in hardware by strapping **GPIO15 (MTDO) LOW at 
 
 - On the **default UART2 console**, the ROM log is on a DIFFERENT line (UART0) and never reaches the
   console pins, so there is nothing to reconcile - the console line carries only the model bytes.
+- On the **ESP32-C6** (both variants) the ROM may print its own boot line on the console port
+  before the firmware runs. It is silenced only by an eFuse on that chip, which this project never
+  burns, so the drop-to-banner reconciliation below is the answer there too.
 - On the **UART0 console variant**, the ROM log prepends to the first RX read. Reconciliation:
   1. Pull GPIO15 to GND on the board under test (eliminates the log entirely), or
   2. Drop everything before the first occurrence of the firmware banner before comparing - this is

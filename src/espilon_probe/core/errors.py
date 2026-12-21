@@ -16,3 +16,26 @@ from __future__ import annotations
 
 class ProbeError(RuntimeError):
     """Operator-facing, expected failure. The CLI prints `probe: {msg}` and exits non-zero."""
+
+
+class ConnectionClosed(ProbeError):
+    """A stream connection ended before the read was over, and the client did not end it: closed
+    in order or reset by the far end (wire-protocol.md section 6.3). Only the client ends a stream,
+    so this is a bridge, a target, a relay or a network gone, not a quiet line: told apart from
+    "nothing received", and an error. The one exception, an orderly close after the first byte
+    from a server that announced `stream_end: "close"`, is the end of the stream, not this.
+    `received` holds what came before the cut, for a caller that prints it first."""
+
+    def __init__(self, after: float, received: bytes = b""):
+        super().__init__(
+            f"the connection closed after {after:.1f}s, before the read was over: the bridge or "
+            "the target went away (stopped or killed, its device unplugged, replaced by another "
+            "bridge on the device, or the network or a tunnel dropped)")
+        self.after = after
+        self.received = received
+
+
+class UsageError(ProbeError):
+    """The command line asks for something that does not apply: an unknown backend, an option the
+    current protocol cannot honour. The CLI prints `probe: {msg}` and exits 2, the usage-error code
+    argparse already uses, so a script can tell "you typed it wrong" (2) from "it failed" (1)."""

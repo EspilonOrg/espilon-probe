@@ -1,6 +1,6 @@
 """hci medium: real BLE GATT central over BlueZ via bleak, behind the optional [hci] extra.
 
-The transaction-medium twin of `conformance.virtual_gatt_bridge.GattOpMedium` (docs/protocols/
+The transaction-medium twin of `conformance.virtual_gatt_bridge.GattOpMedium` (docs/design/
 ble-gatt.md sections 2, 4.3): the SAME `BridgeServer._serve_op` drives either, so virtual vs real is
 a medium substitution. Here the medium drives the OS BLE stack (BlueZ, via bleak) instead of the
 in-process `GattServer` model.
@@ -91,15 +91,34 @@ _DBUS_ATT = {
 }
 
 
+def _is_gatt_protocol_error(exc: BaseException) -> bool:
+    """bleak's own `BleakGATTProtocolError` (bleak 3.0 and later), recognised by its class, so an
+    unrelated exception that merely has a `.code` attribute is never read as an ATT error."""
+    return any(c.__name__ == "BleakGATTProtocolError" and c.__module__.split(".")[0] == "bleak"
+               for c in type(exc).__mro__)
+
+
 def _att_code(exc: BaseException, is_write: bool) -> int | None:
     """The ATT code for a bleak exception, or None when we cannot authoritatively derive one.
 
-    The STRUCTURED `BleakDBusError.dbus_error` attribute is the ONLY authoritative source. A
-    free-text scrape of the exception message is deliberately NOT consulted: a bleak message is
+    Two STRUCTURED sources, one per bleak generation, are the only authoritative ones:
+      - bleak 3.0 and later raise `BleakGATTProtocolError`, whose `.code` IS the ATT error code
+        (bleak already told read from write apart for BlueZ's shared NotPermitted);
+      - older bleak raises `BleakDBusError`, whose `.dbus_error` names the BlueZ error, mapped by
+        `_DBUS_ATT`.
+    A free-text scrape of the exception message is deliberately NOT consulted: a bleak message is
     unstructured English that could coincidentally contain an `org.bluez.Error.<Name>` token from
     an unrelated context, and mapping that into a specific ATT code would be a silent-pass hazard
-    the conformance diff could not catch. A fault with no `dbus_error` attribute (or an unmapped
-    name) returns None, meaning "surface a clean wire ERROR", never a fabricated ATT code."""
+    the conformance diff could not catch. Anything else, or a code outside 0x01..0xFF, returns
+    None, meaning "surface a clean wire ERROR", never a fabricated ATT code."""
+    if _is_gatt_protocol_error(exc):
+        try:
+            code = exc.code
+        except Exception:
+            return None
+        if isinstance(code, int) and not isinstance(code, bool) and 0x01 <= code <= 0xFF:
+            return int(code)
+        return None
     name = getattr(exc, "dbus_error", None)
     if not isinstance(name, str):
         return None
@@ -254,9 +273,12 @@ class HciMedium:
     def caps(self) -> dict:
         # verbs = ["scan", "gatt"] ONLY: a central is not a sniffer, so NO sniff/inject/replay
         # (docs/design/ble-gatt.md section 6). No pcap_dlt: a GATT op produces no capture.
+        # `gatt` only with a target: without one every gatt op is refused ("gatt needs a target
+        # peripheral"), and an announced verb must be served (wire-protocol.md section 6.2).
         target = None if self.endpoint == NO_TARGET else self.endpoint
+        verbs = ["scan"] if target is None else ["scan", "gatt"]
         return {"protocol": ble.PROTOCOL, "channels": [],
-                "verbs": ["scan", "gatt"], "shape": "transaction",
+                "verbs": verbs, "shape": "transaction",
                 "meta": {"target": target}}
 
     # --- scan -------------------------------------------------------------------------------------
@@ -349,7 +371,7 @@ class HciMedium:
         if self._client is not None and self._client.is_connected:
             return self._client
         if self.endpoint == NO_TARGET:
-            raise RuntimeError("gatt needs a target peripheral: pass --target <address|name>")
+            raise RuntimeError("gatt needs a target peripheral: pass --target ADDRESS (or the peripheral's name)")
         device = await self._resolve_device(self.endpoint)
         client = self._bleak.BleakClient(device)
         await client.connect(timeout=_CONNECT_TIMEOUT)
@@ -374,6 +396,9 @@ class HciMedium:
             for ch in service.characteristics:
                 chars.append({"handle": ch.handle, "uuid": str(ch.uuid),
                               "props": ",".join(ch.properties)})
+        # BlueZ hands services back in no fixed order (it changed from one link to the next on a
+        # real ESP32-C6): sort by handle, the order of the attribute table, so a listing is stable.
+        chars.sort(key=lambda c: c["handle"])
         return {"characteristics": chars}
 
     async def _read(self, spec) -> dict:

@@ -12,19 +12,34 @@ isolates the daemon rendezvous and reaps it on teardown.
 
 import glob
 import os
-import pty
+try:
+    import pty
+except ImportError:          # no pty off POSIX: every test here is marked
+    pty = None
 import select
+import subprocess
 import threading
 import time
 
 from espilon_probe.backends.serial import SerialBackend
 from espilon_probe.protocols import uart
 
+from _host import needs_pty
+
+# Every test here runs the local serial backend (its launcher) against a pty.
+pytestmark = needs_pty
+
 SECRET = "SECRET-serial-pty-token"
 
 
 def _count_daemons_for(endpoint: str) -> int:
-    """Count running probe-bridge daemons whose --endpoint is `endpoint` (via /proc, Linux)."""
+    """Count running probe-bridge daemons whose --endpoint is `endpoint`: via /proc on Linux, via
+    `ps` on a POSIX host without /proc (macOS)."""
+    if not os.path.isdir("/proc/self"):
+        out = subprocess.run(["ps", "-ww", "-A", "-o", "args="], capture_output=True, text=True,
+                             check=True, timeout=30).stdout
+        return sum(1 for line in out.splitlines()
+                   if "espilon_probe.bridges" in line and endpoint in line.split())
     n = 0
     for cmdline_path in glob.glob("/proc/[0-9]*/cmdline"):
         try:
@@ -134,7 +149,9 @@ def test_serial_daemon_persists_across_separate_connections(probe_runtime):
         b2.close()
     finally:
         stop.set()
-        os.close(master)
+        if dev.is_alive():
+            dev.join(timeout=2.0)       # never close `master` under the device thread: its number
+        os.close(master)                # may be reused at once, and a late write would land there
     assert b"ping\r\npong\r\n" in got
 
 
@@ -178,7 +195,9 @@ def test_poll_between_write_and_read_does_not_lose_response(probe_runtime):
         br = SerialBackend(slave_path); br.open(); later = br.stream_read(2.0); br.close()
     finally:
         stop.set()
-        os.close(master)
+        if dev.is_alive():
+            dev.join(timeout=2.0)       # never close `master` under the device thread: its number
+        os.close(master)                # may be reused at once, and a late write would land there
     # the response must survive the poll: present in the poll or the later read, never lost
     assert b"bootcmd=run distro_bootcmd" in (polled + later)
 

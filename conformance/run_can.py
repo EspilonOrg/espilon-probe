@@ -42,13 +42,14 @@ _WRITE_FLAGS = ("-w", "--write")
 
 def _has_vcan(name: str = "vcan0") -> bool:
     """True iff a SocketCAN interface `name` exists and can be bound (mirrors
-    tests/test_socketcan_live.py exactly)."""
+    tests/test_socketcan_live.py exactly). False on a host without SocketCAN at all (macOS,
+    Windows: no socket.PF_CAN)."""
     try:
         s = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
         s.bind((name,))
         s.close()
         return True
-    except OSError:
+    except (OSError, AttributeError):
         return False
 
 

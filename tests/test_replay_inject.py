@@ -13,12 +13,13 @@ from espilon_probe.backends.virtual import VirtualBackend
 from espilon_probe.core import wire
 from espilon_probe.core.errors import ProbeError
 from espilon_probe.core.frame import Frame, PcapWriter
+from espilon_probe.protocols import can
 
 from _mock_bridge import serve_mock
 
 
-def _caps(verbs=("scan", "sniff", "inject", "replay"), protocol="can", dlt=227):
-    return {"protocol": protocol, "channels": [], "verbs": list(verbs),
+def _caps(verbs=("scan", "sniff", "inject", "replay"), protocol="can", dlt=227, channels=()):
+    return {"protocol": protocol, "channels": list(channels), "verbs": list(verbs),
             "pcap_dlt": dlt, "shape": "packet", "meta": {}}
 
 
@@ -27,6 +28,7 @@ def _packet_respond(captured):
         t = msg.get("t")
         if t == wire.INJECT:
             captured.setdefault("injected", []).append(msg.get("frame"))
+            captured.setdefault("channels", []).append(msg.get("channel"))
             return {"t": wire.ACK}
         if t == wire.REPLAY:
             frames = msg.get("frames", [])
@@ -44,8 +46,10 @@ def _write_pcap(path, dlt, payloads):
 
 
 def test_inject_carries_channel(tmp_path):
+    # The target advertises channel 11 (a `--channel` the protocol does not advertise is a usage
+    # error since 1.0), and the channel must actually travel with the frame.
     captured = {}
-    srv, port = serve_mock(_caps(), _packet_respond(captured))
+    srv, port = serve_mock(_caps(channels=[11]), _packet_respond(captured))
     try:
         os.environ["ESP_PROBE"] = f"tcp://127.0.0.1:{port}"
         cli.main(["inject", "--hex", "deadbeef", "--channel", "11"])
@@ -53,12 +57,14 @@ def test_inject_carries_channel(tmp_path):
         srv.shutdown()
         srv.server_close()
     assert captured["injected"] == ["deadbeef"]
+    assert captured["channels"] == [11]
 
 
 def test_replay_matching_dlt_replays_all(tmp_path):
     captured = {}
     pcap = tmp_path / "can.pcap"
-    _write_pcap(pcap, 227, [b"\x00" * 16, b"\x11" * 16])   # DLT matches caps (227)
+    # DLT matches caps (227); real SocketCAN frames, so the byte-order check has nothing to say
+    _write_pcap(pcap, 227, [can.encode_frame(0x123, b"\x01"), can.encode_frame(0x456, b"\x02")])
     srv, port = serve_mock(_caps(dlt=227), _packet_respond(captured))
     try:
         with VirtualBackend(f"tcp://127.0.0.1:{port}") as b:

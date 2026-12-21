@@ -2,7 +2,7 @@
 
 `test_can_virtual_equals_real_over_vcan` is the diff-two-bridges proof; it SKIPS (not fails) when
 vcan0 is absent, mirroring tests/test_socketcan_live.py, because vcan needs the `vcan` kernel module
-+ a link that generic CI may lack (docs/protocols/can-framed.md sections 4.5, 6).
++ a link that generic CI may lack (docs/design/can-framed.md sections 4.5, 6).
 
 `test_can_virtual_side_frames_over_shipped_client` needs NO vcan0 / NO root: it plays the smoke tape
 against ONLY the virtual bridge through the shipped `probe` client, exercising the generic FRAMED
@@ -16,6 +16,8 @@ import pytest
 
 from conformance import can_isotp
 from conformance.run_can import _has_vcan, run_conformance, run_virtual_only
+
+from _host import HAS_SOCKETCAN
 
 _TAPE = os.path.join(os.path.dirname(__file__), "..", "conformance", "tapes", "can_uds_smoke.json")
 
@@ -39,7 +41,8 @@ def test_can_virtual_side_frames_over_shipped_client():
 
 @pytest.mark.skipif(
     not _has_vcan(),
-    reason="no vcan0 (run: sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0)")
+    reason="no vcan0 (run: sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0)"
+    if HAS_SOCKETCAN else "needs SocketCAN (socket.AF_CAN), Linux only")
 def test_can_virtual_equals_real_over_vcan():
     equal, report = run_conformance(_TAPE)
     assert equal, "virtual != real:\n" + report

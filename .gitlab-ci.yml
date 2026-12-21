@@ -1,0 +1,41 @@
+# GitLab CI: the Windows proof, on the GitLab.com hosted Windows runner (free tier, beta), while
+# the repository's main gate is GitHub Actions (.github/workflows/ci.yml, Linux, macOS and Windows
+# for every supported Python). macOS hosted runners on GitLab.com are Premium-only, so the macOS
+# proof comes from GitHub Actions. Nothing here publishes anything.
+#
+# The job is the GitHub `test` job, step for step: the suite from the source tree, then the built
+# wheel in a fresh venv (scripts/smoke_wheel.py) and a player's session with it, every verb over
+# tcp:// plus the refusals this host owes (.github/smoke_session.py). The oldest and the newest
+# supported Python, to keep the job inside the free tier's compute minutes.
+
+stages: [test]
+
+windows:
+  stage: test
+  tags: [saas-windows-medium-amd64]
+  timeout: 60m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH =~ /^probe-dev\//
+  parallel:
+    matrix:
+      - PY_VERSION: ["3.10", "3.13"]
+  variables:
+    GIT_DEPTH: "1"
+    PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  script:
+    # A native command's exit status does not stop a PowerShell script: every one is checked.
+    - $tag = $env:PY_VERSION -replace '\.', ''
+    - $py = "C:\Python$tag\python.exe"
+    - if (-not (Test-Path $py)) { choco install "python$tag" --no-progress -y; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+    - '& $py -c "import sys, platform; print(sys.version); print(platform.platform())"; if ($LASTEXITCODE) { exit $LASTEXITCODE }'
+    - '& $py -m pip install --require-hashes -r .github/test-requirements.txt; if ($LASTEXITCODE) { exit $LASTEXITCODE }'
+    - $env:PYTHONPATH = "src"
+    - '& $py -m pytest tests/ -q -rs -p no:cacheprovider; if ($LASTEXITCODE) { exit $LASTEXITCODE }'
+    - Remove-Item Env:PYTHONPATH
+    - '& $py -m pip install --require-hashes -r .github/release-requirements.txt; if ($LASTEXITCODE) { exit $LASTEXITCODE }'
+    - '& $py -m build --no-isolation; if ($LASTEXITCODE) { exit $LASTEXITCODE }'
+    - '& $py -m twine check --strict (Get-ChildItem dist\*).FullName; if ($LASTEXITCODE) { exit $LASTEXITCODE }'
+    - '& $py scripts/smoke_wheel.py; if ($LASTEXITCODE) { exit $LASTEXITCODE }'
+    - '& $py .github/smoke_session.py; if ($LASTEXITCODE) { exit $LASTEXITCODE }'

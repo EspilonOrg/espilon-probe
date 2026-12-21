@@ -60,12 +60,14 @@ def test_choose_keyboardinterrupt_propagates():
 
 
 # --- passive auto-detect (D8) ------------------------------------------------------------------
+@pytest.mark.usefixtures("linux_host")
 def test_virtual_is_always_offered(monkeypatch):
     monkeypatch.setattr(wizard.glob, "glob", lambda pat: [])
     monkeypatch.setattr(wizard.importlib.util, "find_spec", lambda name: None)
     assert [c.name for c in wizard.detect_backends({})] == ["virtual"]
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_serial_detected_from_tty_glob(monkeypatch):
     def fake_glob(pat):
         return ["/dev/ttyUSB0"] if "ttyUSB" in pat else []
@@ -75,6 +77,7 @@ def test_serial_detected_from_tty_glob(monkeypatch):
     assert names == ["serial", "virtual"]
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_socketcan_detected_from_arphrd_can(monkeypatch, tmp_path):
     typef = tmp_path / "net" / "vcan0" / "type"
     typef.parent.mkdir(parents=True)
@@ -89,6 +92,7 @@ def test_socketcan_detected_from_arphrd_can(monkeypatch, tmp_path):
     assert choices[0].devices == ["vcan0"]
 
 
+@pytest.mark.usefixtures("linux_host")
 def test_hci_needs_bleak_and_a_sysfs_adapter(monkeypatch):
     monkeypatch.setattr(wizard.glob, "glob",
                         lambda pat: ["/sys/class/bluetooth/hci0"] if "bluetooth" in pat else [])
@@ -245,3 +249,65 @@ def test_open_failure_returns_to_the_backend_menu(monkeypatch):
     rc = wizard.run({}, stdin=io.StringIO("1\ntcp://h:1\n0\n"), stdout=out)
     assert rc == 0
     assert "cannot open" in out.getvalue()
+
+
+@pytest.mark.usefixtures("linux_host")
+def test_serial_detected_from_a_macos_callout_device(monkeypatch):
+    """macOS names a USB-UART /dev/cu.<driver>-<location>; the callout device is the one to open
+    (its /dev/tty.* twin waits for carrier on open)."""
+    found = {"/dev/cu.usbserial-1410", "/dev/cu.usbmodem14201", "/dev/cu.SLAB_USBtoUART",
+             "/dev/cu.wchusbserial1420", "/dev/tty.usbserial-1410", "/dev/cu.Bluetooth-Incoming-Port"}
+
+    def fake_glob(pat):
+        import fnmatch
+        return [d for d in found if fnmatch.fnmatch(d, pat)]
+    monkeypatch.setattr(wizard.glob, "glob", fake_glob)
+    monkeypatch.setattr(wizard.importlib.util, "find_spec", lambda name: None)
+    choices = wizard.detect_backends({})
+    assert [c.name for c in choices] == ["serial", "virtual"]
+    assert choices[0].devices == ["/dev/cu.SLAB_USBtoUART", "/dev/cu.usbmodem14201",
+                                  "/dev/cu.usbserial-1410", "/dev/cu.wchusbserial1420"]
+
+
+def test_a_backend_the_host_refuses_is_never_offered(monkeypatch):
+    import types
+
+    from espilon_probe.core import platforms
+    monkeypatch.setattr(platforms, "os", types.SimpleNamespace(name="java"))   # no tty, no COM
+    monkeypatch.setattr(platforms, "sys", types.SimpleNamespace(platform="java1.8"))
+    monkeypatch.setattr(wizard.glob, "glob", lambda pat: ["/dev/ttyUSB0"] if "ttyUSB" in pat else [])
+    monkeypatch.setattr(wizard.importlib.util, "find_spec", lambda name: None)
+    assert [c.name for c in wizard.detect_backends({})] == ["virtual"]
+
+
+def test_windows_com_ports_come_from_the_registry_in_port_order(monkeypatch):
+    """On Windows the serial choices are the ports in HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM, read
+    only, in port order; a value that is not a COM port name is ignored, and no port is opened."""
+    import types
+
+    from espilon_probe.core import platforms
+    values = [("\\Device\\Serial0", "COM1"), ("\\Device\\VCP0", "COM10"),
+              ("\\Device\\USBSER000", "COM3"), ("\\Device\\Odd", "not-a-port")]
+
+    class Key:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def enum_value(key, index):
+        if index >= len(values):
+            raise OSError("no more data")
+        return values[index][0], values[index][1], 1
+
+    opened = []
+    fake = types.SimpleNamespace(HKEY_LOCAL_MACHINE="HKLM", EnumValue=enum_value,
+                                 OpenKey=lambda root, path: opened.append((root, path)) or Key())
+    monkeypatch.setitem(sys.modules, "winreg", fake)
+    monkeypatch.setattr(platforms, "os", types.SimpleNamespace(name="nt"))
+    monkeypatch.setattr(wizard.importlib.util, "find_spec", lambda name: None)
+    choices = wizard.detect_backends({})
+    assert [c.name for c in choices] == ["serial", "virtual"]
+    assert choices[0].devices == ["COM1", "COM3", "COM10"]
+    assert opened == [("HKLM", "HARDWARE\\DEVICEMAP\\SERIALCOMM")]

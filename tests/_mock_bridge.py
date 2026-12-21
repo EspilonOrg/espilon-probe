@@ -68,6 +68,17 @@ def serve_stream_mock(caps: dict, state: dict | None = None, host: str = "127.0.
 
     class _Handler(socketserver.StreamRequestHandler):
         def handle(self):
+            # state["ended"]: connections the mock is done with. Its pump notices a client's EOF
+            # only at its next select, so bytes added to the FIFO before that would be fed to a
+            # dead socket and dropped: a test that adds output "between two connections" waits
+            # for this count first.
+            try:
+                self._serve()
+            finally:
+                with lock:
+                    state["ended"] = state.get("ended", 0) + 1
+
+        def _serve(self):
             r, w = self.rfile, self.wfile
             hello = wire.decode(r)
             if not hello or hello.get("t") != wire.HELLO:
@@ -117,7 +128,8 @@ def serve_stream_mock(caps: dict, state: dict | None = None, host: str = "127.0.
                 if mode in ("write", "duplex"):
                     with lock:
                         state["writes"].append(chunk)
-                        state["fifo"] += chunk
+                        if state.get("echo", True):     # echo=False: a device that says nothing
+                            state["fifo"] += chunk
 
     srv = _Server((host, 0), _Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

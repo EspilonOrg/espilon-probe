@@ -18,13 +18,14 @@ and real frame-for-frame identical.
 
 from __future__ import annotations
 
+import itertools
 import socket
-import sys
 import threading
 import time
 from collections import deque
 
 from ...protocols import can
+from . import DropNote
 
 FRAME_SIZE = can.FRAME_SIZE
 
@@ -49,7 +50,17 @@ class CanMedium:
         self.bitrate = bitrate
         self._sock: socket.socket | None = None
         self._fifo: deque[bytes] = deque(maxlen=_FIFO_MAXLEN)
+        # The wall-clock time each frame of the FIFO was received, kept in step with it (same
+        # length, same order): take_frames hands the pair over, so a capture carries the time the
+        # frame crossed the bus, not the time the capture asked for it.
+        self._stamps: deque[float] = deque(maxlen=_FIFO_MAXLEN)
+        self._received = 0           # frames ever pushed: scan reads only those it has not seen
         self._dropped = 0            # frames dropped-oldest at the FIFO cap (observable in caps/meta)
+        self._drop_note = DropNote(
+            f"can-rx: FIFO full ({_FIFO_MAXLEN} frames), dropping the oldest frames "
+            "(dropped={total})",
+            "can-rx: FIFO still full, {since} more frame(s) dropped since the last note "
+            "(dropped={total})")
         self._lock = threading.Lock()
         self._reader: threading.Thread | None = None
         self._closed = threading.Event()
@@ -85,36 +96,41 @@ class CanMedium:
                 break               # socket closed / hard error: the line is gone
             if not raw:
                 break
-            self._push(raw)
+            self._push(raw, time.time())
 
-    def _push(self, raw: bytes) -> None:
+    def _push(self, raw: bytes, stamp: float | None = None) -> None:
         """Append one frame to the RX FIFO, dropping the OLDEST at the cap and counting the loss.
-        Split out from the reader so the drop-oldest bound is unit-testable without a live socket."""
+        Split out from the reader so the drop-oldest bound is unit-testable without a live socket.
+        The loss is said on stderr at a bounded rate, after the lock is released (DropNote)."""
+        note = None
         with self._lock:
             if len(self._fifo) == self._fifo.maxlen:
                 # deque(maxlen) would silently evict the oldest on append; count it first so the
-                # drop is observable, then log a coarse-rate heartbeat to stderr.
+                # drop is observable.
                 self._dropped += 1
-                if self._dropped == 1 or self._dropped % 10_000 == 0:
-                    print(f"can-rx: FIFO full ({self._fifo.maxlen}), dropping oldest frames "
-                          f"(dropped={self._dropped})", file=sys.stderr)
+                note = self._drop_note.due(1, self._dropped)
             self._fifo.append(raw)
+            self._stamps.append(time.time() if stamp is None else stamp)
+            self._received += 1
+        self._drop_note.say(note)
 
     def inject(self, frame: bytes) -> None:
         """Transmit one 16-byte SocketCAN struct verbatim (padded/truncated defensively)."""
         self._require_open().send(bytes(frame)[:FRAME_SIZE].ljust(FRAME_SIZE, b"\x00"))
 
-    def take_frames(self, count: int | None, deadline: float) -> list[bytes]:
+    def take_frames(self, count: int | None, deadline: float) -> list[tuple[float, bytes]]:
         """Drain buffered frames + any that arrive before `deadline` (an absolute monotonic time),
-        bounded by `count`. Returns as soon as `count` frames are collected, so a `dump -c 1` after a
-        `send` returns the moment its response is buffered."""
+        bounded by `count`, as (receive time, frame) pairs. Returns as soon as `count` frames are
+        collected, so a `dump -c 1` after a `send` returns the moment its response is buffered."""
         if self._sock is None:
             return []
-        out: list[bytes] = []
+        out: list[tuple[float, bytes]] = []
         while True:
             with self._lock:
                 while self._fifo and (count is None or len(out) < count):
-                    out.append(self._fifo.popleft())
+                    raw = self._fifo.popleft()
+                    stamp = self._stamps.popleft() if self._stamps else time.time()
+                    out.append((stamp, raw))
             if count is not None and len(out) >= count:
                 break
             remaining = deadline - time.monotonic()
@@ -125,15 +141,41 @@ class CanMedium:
 
     def scan(self, seconds: float | None = None, count: int | None = None) -> list[dict]:
         """Collect the distinct arbitration ids seen over a listen window. `seconds` overrides the
-        default window (already coerced/clamped by the server); `count` is accepted for interface
-        parity but not applied here - a CAN id-scan dedups ids, so an early-stop on a raw frame count
-        would end on the wrong quantity, and we do not guess a distinct-id early-stop the medium
-        cannot bound cheaply. It is ignored rather than mis-honoured."""
+        default window (already coerced/clamped by the server). `count` stops the window early once
+        that many DISTINCT ids were seen (the quantity a CAN id-scan lists, not a raw frame count).
+        The scan only LOOKS at the buffer: every frame stays there for the next `sniff`/`dump`, as
+        the virtual CAN medium's scan does (a `can send`, a `scan`, then a `can dump` still gets
+        the answer)."""
         self._require_open()
         window = _SCAN_WINDOW if seconds is None else float(seconds)
         deadline = time.monotonic() + window
-        frames = self.take_frames(None, deadline)
-        return [{"id": hex(i)} for i in can.ids_seen(frames)]
+        seen: list[int] = []
+        with self._lock:
+            looked = self._received - len(self._fifo)   # frames pushed before the buffer's oldest
+        while True:
+            # Look only at the frames pushed since the last pass (nothing takes frames out during a
+            # scan, one connection at a time), read from the newest end: no copy of the whole
+            # buffer every pass, so a long buffer does not cost a CPU.
+            with self._lock:
+                new = min(self._received - looked, len(self._fifo))
+                fresh = list(itertools.islice(reversed(self._fifo), new))[::-1]
+                looked = self._received
+            for raw in fresh:
+                if count is not None and len(seen) >= count:
+                    break
+                try:
+                    cid, _, _ = can.decode_frame(raw)
+                except ValueError:
+                    continue
+                if cid not in seen:
+                    seen.append(cid)
+            if count is not None and len(seen) >= count:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.02, remaining))
+        return [{"id": hex(i)} for i in seen]
 
     def caps(self) -> dict:
         # pcap_dlt is a TOP-LEVEL capability (the tunnel client reads it there to pick the capture

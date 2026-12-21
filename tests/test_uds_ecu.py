@@ -2,7 +2,7 @@
 
 The FRAMED twin of the Console.feed model tests: feed request PDUs directly to UdsEcu.request and
 assert byte-exact response PDUs, every NRC branch, and that a wrong sendKey does NOT advance state
-and a pre-unlock privileged read is denied (docs/protocols/can-framed.md sections 3, 6).
+and a pre-unlock privileged read is denied (docs/design/can-framed.md sections 3, 6).
 """
 
 import pytest

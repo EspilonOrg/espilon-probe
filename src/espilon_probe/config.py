@@ -1,10 +1,11 @@
 """Persistent client defaults for `probe use` and the guided wizard - stdlib only.
 
 A single flat JSON object at `$XDG_CONFIG_HOME/probe/config.json` (falling back to
-`~/.config/probe/config.json` when `XDG_CONFIG_HOME` is unset/empty). It holds only client
-line/endpoint defaults - `backend` / `target` / `baud` / `scan_secs` - never a secret: there is
-no key here that could carry a credential or a flag. The directory is created `0o700` and the
-file written `0o600`.
+`%APPDATA%\\probe\\config.json` on Windows and `~/.config/probe/config.json` elsewhere when
+`XDG_CONFIG_HOME` is unset/empty). It holds only client line/endpoint defaults - `backend` /
+`target` / `baud` / `scan_secs` - never a secret: there is no key here that could carry a
+credential or a flag. On POSIX the directory is created `0o700` and the file written `0o600`; on
+Windows a mode sets the read-only bit only, and the file is as private as the user's profile.
 
 This module is PURE client config: it imports no backend, medium, or wire module, and adds no
 third-party dependency (`json` / `os` / `sys` / `tempfile` only). It sits BELOW env and CLI
@@ -37,9 +38,12 @@ _SCHEMA: dict[str, tuple] = {
 }
 
 
-def config_path() -> str:
-    """The resolved config file path (XDG, falling back to ~/.config)."""
+def config_path(os_name: str | None = None) -> str:
+    """The resolved config file path: $XDG_CONFIG_HOME, else on Windows %APPDATA% (the per-user
+    roaming settings dir), else ~/.config."""
     base = os.environ.get("XDG_CONFIG_HOME") or ""
+    if not base and (os.name if os_name is None else os_name) == "nt":
+        base = os.environ.get("APPDATA") or ""
     if not base:
         base = os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "probe", "config.json")

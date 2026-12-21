@@ -19,6 +19,13 @@ record-then-encode, docs/design/ble-gatt.md section 3.4) and the virtual model r
 silicon. Handles are IN comparison scope (the comparator's default is handle-exact; a uuid+props-keyed
 fallback normalizes them out).
 
+REAL LEG, until the layout is re-recorded: `python -m conformance.run_gatt` keys characteristics by
+UUID (the documented fallback of docs/design/ble-gatt.md section 3.4). It translates each handle of
+the tape through this table to the handle the peripheral reports, and prints the real layout so it
+can be encoded here. Expect the recorded numbers NOT to be value handles: bleak over BlueZ takes a
+characteristic's handle from its D-Bus object path, which BlueZ names after the characteristic
+DECLARATION handle (read in the bleak 2.1.1 source; to be confirmed on the first hardware run).
+
 SINGLE-CHARACTERISTIC SCOPE ONLY: every value is <= 20 bytes (one ATT Read Response at the 23-byte
 default MTU), so no Read Blob / long reads; NO notifications/CCCD, NO SMP, no multi-service beyond the
 two vendor services. Multi-char / Read Blob / notifications / SMP are the kit follow-up.
@@ -50,6 +57,10 @@ H_SECRET = 0x0008          # secret characteristic VALUE (Read)
 # --- characteristic property strings (as `gatt enum` renders them) --------------------------------
 READ = "read"
 WRITE = "write"
+# `unlock` accepts both an ATT Write Request and an ATT Write Command, so `gatt write --no-response`
+# reaches it on real silicon (BlueZ refuses a Write Command to a characteristic that does not declare
+# write-without-response). The flag order is BlueZ's, which is how the hci medium renders it.
+WRITE_BOTH = "write-without-response,write"
 
 # --- ATT permission error codes (static; the crisp part of the ATT error path) --------------------
 ATT_INVALID_HANDLE = 0x01
@@ -67,7 +78,9 @@ UNLOCK_KEY = b"\x01\x02\x03\x04"    # the correct unlock key; course-visible, IN
 @dataclass(frozen=True)
 class Attribute:
     """One discovered attribute: (handle, 128-bit uuid, property string). `props` is "" for a
-    service/declaration attribute and "read"/"write" for a characteristic value."""
+    service/declaration attribute; for a characteristic value it is the comma-joined flags as
+    `gatt enum` renders them over BlueZ: "read" (fw_version, secret) or
+    "write-without-response,write" (unlock, WRITE_BOTH)."""
 
     handle: int
     uuid: str
@@ -78,6 +91,6 @@ class Attribute:
 # and declaration handles above pin the layout but are not the fidelity-bearing rows the pilot diffs.
 CHARACTERISTICS = [
     Attribute(handle=H_FW_VERSION, uuid=uuid(0x0002), props=READ),
-    Attribute(handle=H_UNLOCK, uuid=uuid(0x0011), props=WRITE),
+    Attribute(handle=H_UNLOCK, uuid=uuid(0x0011), props=WRITE_BOTH),
     Attribute(handle=H_SECRET, uuid=uuid(0x0012), props=READ),
 ]

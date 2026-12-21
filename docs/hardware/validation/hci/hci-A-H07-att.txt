@@ -1,0 +1,34 @@
+< ACL Data TX: Handle 3585 flags 0x00 dlen 8                                                                                                                                        #59 [hci0] 2.588080
+      ATT: Write Request (0x12) len 3
+        Handle: 0x000d
+          Data: 05
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                        #61 [hci0] 2.667894
+      ATT: Write Response (0x13) len 0
+< ACL Data TX: Handle 3585 flags 0x00 dlen 9                                                                                                                                        #62 [hci0] 2.668270
+      ATT: Write Request (0x12) len 4
+        Handle: 0x0009
+          Data: 0200
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                        #64 [hci0] 2.757903
+      ATT: Write Response (0x13) len 0
+< ACL Data TX: Handle 3585 flags 0x00 dlen 11                                                                                                                                       #74 [hci0] 3.202661
+      ATT: Write Command (0x52) len 6
+        Handle: 0x0013
+          Data: 01020304
+< ACL Data TX: Handle 3585 flags 0x00 dlen 8                                                                                                                                       #128 [hci0] 7.320377
+      ATT: Write Request (0x12) len 3
+        Handle: 0x000d
+          Data: 05
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                       #130 [hci0] 7.392879
+      ATT: Write Response (0x13) len 0
+< ACL Data TX: Handle 3585 flags 0x00 dlen 9                                                                                                                                       #131 [hci0] 7.393217
+      ATT: Write Request (0x12) len 4
+        Handle: 0x0009
+          Data: 0200
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                       #133 [hci0] 7.482907
+      ATT: Write Response (0x13) len 0
+< ACL Data TX: Handle 3585 flags 0x00 dlen 11                                                                                                                                      #137 [hci0] 7.673286
+      ATT: Write Request (0x12) len 6
+        Handle: 0x0013
+          Data: 01020304
+> ACL Data RX: Handle 3585 flags 0x02 dlen 5                                                                                                                                       #139 [hci0] 7.752893
+      ATT: Write Response (0x13) len 0

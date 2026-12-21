@@ -1,0 +1,57 @@
+# Every file under docs/ that is not text: images, and anything else. Each one was checked by eye
+# before it was added: no MAC address, no /dev/serial/by-id name, no rendezvous file name, no user
+# or host name, no metadata. Terminal images are rendered from the cleaned transcripts next to
+# them, identifiers drawn as solid rectangles before rendering (nothing to unblur). A changed file
+# changes its sha256: check it again and update its row. tests/test_docs_images_manifest.py
+# refuses a file under docs/ that is neither text nor listed here. The terminal recordings under
+# assets/demos/ are rendered by scripts/record_demos.py from scripts/demos/<name>.demo against the
+# loopback example targets; every frame was checked by eye and the recorder refuses a run whose
+# output shows a home directory, a user name, a MAC address or a by-id name.
+file	sha256	bytes	source	check
+hardware/validation/serial/serial-A-S01.png	d6e33fc7b0d7cccc06db526b3e47020711b4f8ec00bc374e27af1bfe1a037685	15801	serial-A-M4.txt block S01 at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-S05.png	818845d6900a0f622ae0b13fdacef9be9c2251a80010427cf732b6747f4b237b	37130	serial-A-M4.txt block S05 at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-S11.png	c1668be824a6dd4ec357b0f029bf917d5da7c979c64f02504ead1fa65faaf1b8	18192	serial-A-M4.txt block S11 at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-S08-fix.png	4e3263640ab10afb52de9c00d5f3265377d53190a2251ee092aa180cb6feee03	81255	serial-A-M4-fix.txt block S08 at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-FW2-fix.png	83f5df343461f022577b61efc83050bd3b9943e65ff0b0cc93990a77499585ec	31675	serial-A-M4-fix.txt block FW2 at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-S22-fix.png	0a7203335f6c9cbdc5cea72aca7ab1cc2189becd6f97f2edcfb77c308edd7ca7	39008	serial-A-M4-fix.txt block S22 at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-S24-fix.png	348d062574e3e5de2bfec2dca47827488db53471f11dc2265e7a675834400d0a	31323	serial-A-M4-fix.txt block S24 at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-S07bis.png	f74f9b03fb882427e3b28a8e3913401b77be9ef378a52ea0efd5a12f75c55252	24155	serial-A-M4-replay.txt block S07-bis at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-S20.png	ced9eab031dad845723a8446173a3e2bf53abb409c5966c9fb2079def1a7e48d	82345	serial-A-M4.txt block S20 at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-R01.png	3a241740fbb057dcca0863899f0c52efa3dd1c6bc4adcdf282695b3e8e7e9c2f	72963	serial-A-M4.txt block R01 at 2x	verified-no-identifier
+hardware/validation/serial/serial-A-S12.png	5ca851061af9fcd75708d971206b7d6f5134deb2a61b636533623b3129a3bfe8	31199	serial-A-M4-S12.txt block S12-2 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-H02.png	d463925eaa4b81ee36c7dc3208300dcf7bb4270ab66159815c3f6cdaf79b382e	20845	hci-A-C6.txt block H02 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-H03.png	c5143f05c4dcdc740a840bd298364c1272516548d216d3e144b2e440b9f912ff	69165	hci-A-C6.txt block H03 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-H10.png	4e97618ff2eb93f83bb2fafa9dc944f19477d1f9abf526b7ce49d6c1e6871820	18896	hci-A-C6.txt block H10 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-H12.png	c85bd22bb31b3b5a5140166ec462439e778ae0e828492374817973a34899ecea	36321	hci-A-C6.txt block H12 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-H13.png	272f3f934eec2f05d052f848d957aaf009926e300c0f9235e45385ee43f46bf8	48266	hci-A-C6.txt block H13 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-p4-H01.png	8be96c34daba6b73542d77e2b29294455c0ddb1e77729d1c613ca292edd005af	31720	hci-A-C6-p4.txt block H01 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-p4-H04.png	06cb8857669b4b9e0875c6939fda39b238439267d16102db2bd750ef711472bc	73984	hci-A-C6-p4.txt block H04 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-p4-H05.png	3aaa161f16a538639d6e2046483f9e3478a89eccb2b3178a1e2c50dcd84f6b01	116658	hci-A-C6-p4.txt block H05 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-p4-H06.png	f6016e61278e666939299b0a2cb16554a01bd146602acd244c6611eeeb360418	64713	hci-A-C6-p4.txt block H06 at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-p4-CONF.png	642959a33f01e91d8acfaee0b03d76c254084dfdd653045ac7ac0443cc872f1c	55997	hci-A-C6-p4.txt block CONF at 2x	verified-no-identifier
+assets/brand/espilon-mark.png	bb6060c7967308b30dbc74510993e2e23f9a14f4d327eb062d7778ef9df2f5b3	1750	Espilon brand, copied from espilon-docs	verified-no-identifier
+assets/brand/favicon.png	fa0fb732c489e3f7aa9f3292c368d08109841124d864293ebc6b86ee00993e4b	1193	Espilon brand, copied from espilon-docs	verified-no-identifier
+hardware/validation/hci/hci-A-H11b.png	bdb27bdc28fc927af85745e4cedbe5249c20b6d8c56a0e39ef8e374a45d2066c	20908	hci-A-C6-H11.txt block H11b at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-H11c.png	bb727102bdef843fbabbc6df229aa10784a674a70281eef459aa37adc08a8d9d	19333	hci-A-C6-H11.txt block H11c at 2x	verified-no-identifier
+hardware/validation/hci/hci-A-H07.png	3ff0e9bc69ca0a16ded04cf40798fe606e18392f45b943bc33ca4adb7ec128b2	60062	hci-A-C6-H07.txt block H07 at 2x	verified-no-identifier
+assets/demos/bridge-remote.gif	4eaf370d2daa12cf31ee6532c70d6a7286936b5f6180397b51af9e412d3222e6	72012	scripts/demos/bridge-remote.demo	verified-no-identifier
+assets/demos/can-capture.gif	d151e393b97e83d21721a3f361944cf8d76bc5b67ba60a1b0f4bda0199020b01	125991	scripts/demos/can-capture.demo	verified-no-identifier
+assets/demos/probe-demo.gif	811da361995aabda1b489160b555c4976b7b8ce81ed5125340d267f6ab4c3a3b	80173	scripts/demos/probe-demo.demo	verified-no-identifier
+assets/demos/toy-gatt.gif	0ce7b68fdbbcb7e902af85336346ca6c4f4e616127728bfbf050fe18d435875b	88480	scripts/demos/toy-gatt.demo	verified-no-identifier
+assets/demos/wirecheck.gif	7489ba6e177032eb8fb0c0f621fc32bd49cae94211c2fc61585b5aa983c76477	149135	scripts/demos/wirecheck.demo	verified-no-identifier
+assets/brand/probe-banner.png	4e8404b30301a13f4fe25a4273979ccf0bca48772a80b8f87b5e2679342254a4	12672	placeholder: scripts/demos/espilon-header.txt rendered by agg	verified-no-identifier
+assets/demos/bridge-remote@2x.gif	7aa7dc3b013fbb14d618f751a729d0c5841c6b515ebc45d8e8baf8b3ba6060a0	160060	scripts/demos/bridge-remote.demo at 2x	verified-no-identifier
+assets/demos/can-capture@2x.gif	934fa1aa5a5d9fedda808dbdc749919a05cb901ef5859c8ff4b50152881afdaf	267962	scripts/demos/can-capture.demo at 2x	verified-no-identifier
+assets/demos/probe-demo@2x.gif	3f9975786fce5cd2a7066a20fda10d18947fd0e57fa1246e1f517b0ff625c1a0	221574	scripts/demos/probe-demo.demo at 2x	verified-no-identifier
+assets/demos/toy-gatt@2x.gif	f85dbc7ef258cbeeafe3d5a42664516005b8f243d4653c8e4348a9d94ad20a6b	184976	scripts/demos/toy-gatt.demo at 2x	verified-no-identifier
+assets/demos/wirecheck@2x.gif	96673cd71d90e8160537f81f0b2aca7cc6cd11dab36630c3c37d71700d33a924	380294	scripts/demos/wirecheck.demo at 2x	verified-no-identifier
+assets/brand/social.png	006b3078318ce9b4e66fd24362ff2b541fe3a67124ad92e180c2ca42528dc7b8	65756	sharing card, from the probe 1.0 infographic (EN), 1280x640	verified-no-identifier
+assets/fonts/IBMPlexMono-400-latin-ext.woff2	7ba7a2b0f611cda114878d9412ed356481ee5232c7b188ac2fad4d01dd6c4263	13356	IBM Plex font, OFL-1.1 (assets/fonts/OFL.txt), self-hosted	verified-no-identifier
+assets/fonts/IBMPlexMono-400-latin.woff2	7ced53420784c93cecccb7c27237594f0e41e5a7990581565f0aef8eda9e9d2f	14648	IBM Plex font, OFL-1.1 (assets/fonts/OFL.txt), self-hosted	verified-no-identifier
+assets/fonts/IBMPlexMono-600-latin-ext.woff2	9203938fd230cf46d99e63f962b78fcdbe42dddf0937b64c69cb2c693916dc10	14320	IBM Plex font, OFL-1.1 (assets/fonts/OFL.txt), self-hosted	verified-no-identifier
+assets/fonts/IBMPlexMono-600-latin.woff2	cecb8f0bc58b996a828bc0a23e2814e4acec33f0f531adf565c0248e242061e1	15588	IBM Plex font, OFL-1.1 (assets/fonts/OFL.txt), self-hosted	verified-no-identifier
+assets/fonts/IBMPlexSans-latin-ext.woff2	76b49954bce0cf2c39e7bab8464c93186903a299f1b434df54025636ee2e9483	70004	IBM Plex font, OFL-1.1 (assets/fonts/OFL.txt), self-hosted	verified-no-identifier
+assets/fonts/IBMPlexSans-latin.woff2	2ceb368947cc631a23932f33b1232b386eb315dae026bbe7540cb2a56a9734fd	47316	IBM Plex font, OFL-1.1 (assets/fonts/OFL.txt), self-hosted	verified-no-identifier
+hardware/validation/windows/windows-W03.png	d834db49405a812e15f0c3d697c09912a189e54f79bf51091fef3370430c6aad	16122	windows-vm-com1.txt block W03 at 2x	verified-no-identifier
+hardware/validation/windows/windows-W05.png	4167dc82fa63727c7b4d5c31da2bfbd1cbd34db6e9ef67cc40fd966c1f3932df	28721	windows-vm-com1.txt blocks W05 and W11 at 2x	verified-no-identifier
+hardware/validation/windows/windows-W07.png	8e285f4082aeaa20137b8ce28b7f17caf602cfcc543bb80e1be8f22fea914f56	17662	windows-vm-com1.txt block W07 at 2x	verified-no-identifier

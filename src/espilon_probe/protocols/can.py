@@ -13,6 +13,7 @@ import struct
 
 from ..core.backend import Backend
 from ..core.errors import ProbeError
+from ..core.render import safe_text as _safe_text
 
 PROTOCOL = "can"
 PCAP_DLT = 227                      # LINKTYPE_CAN_SOCKETCAN
@@ -68,7 +69,7 @@ def send(backend: Backend, can_id: int, data_hex: str, extended: bool = False) -
         data = bytes.fromhex(data_hex)
     except (ValueError, TypeError):
         raise ProbeError(
-            f"invalid CAN payload hex {data_hex!r} (expected hex bytes, e.g. deadbeef)")
+            f"invalid CAN payload hex '{_safe_text(data_hex, limit=80)}' (expected hex bytes, e.g. deadbeef)")
     backend.inject(encode_frame(can_id, data, extended))
 
 

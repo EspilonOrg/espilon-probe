@@ -1,0 +1,75 @@
+{#-
+  The footer, in place of Material's partials/footer.html: previous and next page as one ruled line,
+  then the Espilon block (the association, the licence from `copyright` in mkdocs.yml, per language)
+  and two columns of links. The French strings sit next to the English ones; the build language
+  picks them.
+-#}
+{% set fr = config.theme.language == "fr" %}
+{% set root = nav.homepage.url %}
+<footer class="md-footer esp-footer">
+  {% if "navigation.footer" in features and (page.previous_page or page.next_page) %}
+    {% if page.meta and page.meta.hide %}
+      {% set hidden = "hidden" if "footer" in page.meta.hide %}
+    {% endif %}
+    <nav class="esp-pager md-grid" aria-label="{{ lang.t('footer') }}" {{ hidden }}>
+      {% if page.previous_page %}
+        <a href="{{ page.previous_page.url | url }}" class="esp-pager__link esp-pager__link--prev" rel="prev">
+          <span class="esp-pager__dir">{{ lang.t("footer.previous") }}</span>
+          <span class="esp-pager__title">{{ page.previous_page.title }}</span>
+        </a>
+      {% endif %}
+      {% if page.next_page %}
+        <a href="{{ page.next_page.url | url }}" class="esp-pager__link esp-pager__link--next" rel="next">
+          <span class="esp-pager__dir">{{ lang.t("footer.next") }}</span>
+          <span class="esp-pager__title">{{ page.next_page.title }}</span>
+        </a>
+      {% endif %}
+    </nav>
+  {% endif %}
+  <div class="esp-footer__meta">
+    <div class="esp-footer__inner md-grid">
+      <div class="esp-footer__brand">
+        <a class="esp-brand" href="https://espilon.net">
+          <img class="esp-brand__mark" src="{{ config.theme.logo | url }}" alt="" width="20" height="23">
+          <span class="esp-brand__org">Espilon</span>
+          <span class="esp-brand__sep" aria-hidden="true">/</span>
+          <span class="esp-brand__tool">probe</span>
+        </a>
+        <p>
+          {%- if fr -%}
+            Un outil d'Espilon, association loi 1901.
+          {%- else -%}
+            A tool of Espilon, a French non-profit association (loi 1901).
+          {%- endif -%}
+        </p>
+        {% if config.copyright %}
+          <p class="esp-footer__licence">{{ config.copyright }}</p>
+        {% endif %}
+        {#- config.extra.probe_version comes from hooks/probe_version.py, which fails the build
+            when it cannot read it. A version with a letter in it is a pre-release. -#}
+        {% set version = config.extra.probe_version %}
+        <p class="esp-footer__version">
+          {{- ("Documentation de probe " if fr else "Documentation for probe ") ~ version -}}
+          {%- if version | select("in", "abcdefghijklmnopqrstuvwxyz") | list -%}
+            {{- " (version candidate)" if fr else " (release candidate)" -}}
+          {%- endif -%}
+        </p>
+      </div>
+      <div class="esp-footer__cols">
+        <div>
+          <h2 class="esp-footer__head">probe</h2>
+          <a href="{{ (root ~ 'getting-started/install/') | url }}">{{ "Installation" if fr else "Install" }}</a>
+          <a href="{{ (root ~ 'getting-started/first-target/') | url }}">{{ "Votre première cible" if fr else "Your first target" }}</a>
+          <a href="{{ (root ~ 'reference/cli/') | url }}">{{ "Référence CLI" if fr else "CLI reference" }}</a>
+          <a href="{{ (root ~ 'reference/wire-protocol/') | url }}">{{ "Protocole v1" if fr else "Wire protocol v1" }}</a>
+        </div>
+        <div>
+          <h2 class="esp-footer__head">Espilon</h2>
+          {% for link in config.extra.espilon_links %}
+            <a href="{{ link.link }}">{{ link.name }}</a>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</footer>

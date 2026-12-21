@@ -1,21 +1,25 @@
 [project]
 name = "espilon-probe"
-version = "0.1.0"
+dynamic = ["version"]
 description = "One CLI for the physical layer (RF + hardware buses), same commands against a virtual target and on real hardware."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 authors = [{ name = "Espilon" }]
 keywords = ["security", "rf", "ble", "zigbee", "can", "uart", "jtag", "spi", "hardware", "pentest", "sdr"]
 classifiers = [
-    "Development Status :: 4 - Beta",
-    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    # 5 - Production/Stable for a final version (1.0.0); 4 - Beta while the version is a
+    # pre-release. tests/test_version.py holds the two together.
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Security",
     "Topic :: System :: Hardware",
     "Environment :: Console",
@@ -24,6 +28,7 @@ dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/EspilonOrg/espilon-probe"
+Documentation = "https://probe.espilon.net/"
 Repository = "https://github.com/EspilonOrg/espilon-probe"
 Issues = "https://github.com/EspilonOrg/espilon-probe/issues"
 Changelog = "https://github.com/EspilonOrg/espilon-probe/blob/main/CHANGELOG.md"
@@ -33,7 +38,13 @@ probe = "espilon_probe.cli:main"
 probe-bridge = "espilon_probe.bridges.cli:main"
 
 [project.optional-dependencies]
-hci = ["bleak>=0.21"]   # real BLE central over BlueZ (lazy import in bridges/media/hci.py only)
+# real BLE central over BlueZ (lazy import in bridges/media/hci.py only). A lower bound only: a
+# ceiling on an extra makes pip refuse or downgrade any environment where another tool needs a
+# newer bleak. The API the medium calls is checked against the lowest and the newest bleak by the
+# CI `bleak` job (tests/test_bleak_contract.py), weekly too. Newest run on hardware: 3.1.0
+# (ESP32-C6, 2026-12-19).
+hci = ["bleak>=0.21"]
+ftdi = ["pyftdi>=0.55"]  # real SPI/I2C master over FT232H/FT2232H (lazy import in bridges/media/ftdi.py only)
 # Reserved for future hardware backends, each a thin adapter behind its own extra:
 #   killerbee  - 802.15.4 / Zigbee
 #   sdr        - sub-GHz via SoapySDR
@@ -42,8 +53,11 @@ hci = ["bleak>=0.21"]   # real BLE central over BlueZ (lazy import in bridges/me
 dev = ["pytest"]
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]   # PEP 639 SPDX licence expression
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "espilon_probe.__version__" }   # the one place the version is written
 
 [tool.setuptools.packages.find]
 where = ["src"]

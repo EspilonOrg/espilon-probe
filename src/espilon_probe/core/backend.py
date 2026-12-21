@@ -40,7 +40,7 @@ class Capabilities:
     """What a backend can do, returned by `capabilities()` and shown by `probe info`."""
 
     protocol: str                     # "ble", "zigbee", "uart", "jtag", ...
-    transport: str                    # "virtual", "hci", "killerbee", "openocd", ...
+    transport: str                    # "virtual", "serial", "socketcan", "hci", "ftdi"
     channels: list[int] = field(default_factory=list)
     verbs: list[str] = field(default_factory=list)   # core + protocol verbs offered
     shape: str = "packet"             # "packet" | "stream" | "transaction" (C2)
@@ -48,7 +48,7 @@ class Capabilities:
 
 
 class Backend(abc.ABC):
-    """Implemented by virtual.py (a target server over TCP) and the real adapters (hci, killerbee...).
+    """Implemented by virtual.py (a target server over TCP) and the real adapters (serial, hci...).
 
     The core verbs below are common to every protocol. Connection-oriented or bus-specific
     operations (BLE gatt, JTAG halt, SPI dump) are exposed by the protocol layer and routed
@@ -82,16 +82,24 @@ class Backend(abc.ABC):
 
     @abc.abstractmethod
     def sniff(self, out_pcap: str, count: int | None = None,
-              seconds: float | None = None, channel: int | None = None) -> int:
-        """Stream frames to a standard pcap. Returns the number of frames captured."""
+              seconds: float | None = None, channel: int | None = None,
+              radio: dict | None = None) -> int:
+        """Stream frames to a standard pcap. Returns the number of frames captured.
+
+        `radio` is the optional sub-GHz tuning (`{"freq", "mod", "rate"}`, any subset)."""
 
     @abc.abstractmethod
     def inject(self, frame: bytes, channel: int | None = None) -> None:
         """Transmit one raw frame on the protocol."""
 
     @abc.abstractmethod
-    def replay(self, in_pcap: str, frame_filter: str | None = None) -> int:
-        """Re-transmit frames from a pcap. Returns the number of frames replayed."""
+    def replay(self, in_pcap: str, frame_filter: str | None = None, rewrite=None,
+               can_id_order: str | None = None) -> int:
+        """Re-transmit frames from a pcap. Returns the number of frames replayed.
+
+        `rewrite`, when given, maps each frame's bytes to the bytes to send, applied to every
+        frame before any is sent (sub-GHz header overrides). `can_id_order` ("be" or "le") says
+        how a CAN capture stores its identifiers (core.frame.read_pcap_for_replay)."""
 
     @abc.abstractmethod
     def op(self, verb: str, **kwargs) -> dict:

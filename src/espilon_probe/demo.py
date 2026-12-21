@@ -69,7 +69,7 @@ class _DemoLockMedium:
         raise ValueError(f"unsupported demo op {verb!r}")
 
     def scan(self, seconds: float | None = None, count: int | None = None) -> list[dict]:
-        return [{"name": "demo-door-lock", "addr": "00:DE:M0:00:00:01", "rssi": -40}]
+        return [{"name": "demo-door-lock", "addr": "00:DE:00:00:00:01", "rssi": -40}]
 
     def caps(self) -> dict:
         return {"protocol": ble.PROTOCOL, "channels": [],
@@ -119,20 +119,27 @@ def run() -> int:
             print(f"0x{as_int(ch['handle'], 'handle'):04x}  {ch['uuid']}  {ch['props']}")
         print()
 
-        print("$ probe gatt read 0x0003          # the door")
+        # What each command does goes on a line of its own, never after the command: a `# ...`
+        # comment copied with the command is not a comment in a stock zsh, but three more
+        # arguments.
+        print("Read the door:")
+        print("$ probe gatt read 0x0003")
         print(_text(ble.gatt_read(backend, _DemoLockMedium._DOOR)))
-        print("$ probe gatt write 0x0002 01      # turn the key")
+        print("Turn the key:")
+        print("$ probe gatt write 0x0002 01")
         ble.gatt_write(backend, _DemoLockMedium._KEY, "01")
         print("ok")
-        print("$ probe gatt read 0x0003          # the door again")
+        print("Read the door again:")
+        print("$ probe gatt read 0x0003")
         print(_text(ble.gatt_read(backend, _DemoLockMedium._DOOR)))
         print()
 
         print("That was the shipped client driving a simulated target. The SAME commands drive real")
-        print("hardware - only the backend changes:")
+        print("hardware - only the backend changes (ADDRESS is the peripheral's, from")
+        print("`probe --backend hci scan`):")
         print()
-        print("  probe --backend hci --target <address> gatt read 0x0003")
-        print("  probe --backend hci --target <address> gatt write 0x0002 01")
+        print("  probe --backend hci --target ADDRESS gatt read 0x0003")
+        print("  probe --backend hci --target ADDRESS gatt write 0x0002 01")
         print()
         print("Next: `probe --help`, or point ESP_PROBE at a virtual target and go.")
     finally:

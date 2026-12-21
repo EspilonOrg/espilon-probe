@@ -1,0 +1,5 @@
+# title: wirecheck --strict: does a target speak the probe wire protocol?
+target: can_target
+$ export FRAME=2301000004000000deadbeef00000000
+$ python -m espilon_probe.bridges.wirecheck tcp://127.0.0.1:41001 --strict --inject-hex $FRAME
+pause 1

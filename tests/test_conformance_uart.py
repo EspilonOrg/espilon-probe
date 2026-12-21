@@ -11,6 +11,8 @@ from conformance.console import Console
 from conformance.pty_adapter import ConformanceRealSide
 from conformance.run import BANNER_MARKER, run_conformance
 
+from _host import needs_pty
+
 _TAPE = os.path.join(os.path.dirname(__file__), "..", "conformance", "tapes", "uart_smoke.json")
 
 # A stand-in for the classic-ESP32 mask-ROM boot log that precedes the firmware banner on real HW.
@@ -18,6 +20,7 @@ _FAKE_ROM_LOG = (b"rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n"
                  b"ets Jun  8 2016 00:22:57\r\nconfigsip: 0, SPIWP:0xee\r\n")
 
 
+@needs_pty
 def test_uart_virtual_equals_real_over_pty():
     equal, report = run_conformance(_TAPE)
     assert equal, "virtual != real:\n" + report
@@ -26,6 +29,7 @@ def test_uart_virtual_equals_real_over_pty():
     assert "concatenated RX equal: True" in report
 
 
+@needs_pty
 def test_real_device_mode_over_pty_stand_in():
     # Exercises the REAL-DEVICE code path (reset-on-open + drop-to-banner + the diff) with no board:
     # a pty stand-in injects a fake mask-ROM boot log ahead of the banner, and the drop-to-banner
@@ -49,7 +53,7 @@ def test_drop_to_banner_strips_rom_log_but_keeps_banner():
 
 
 def test_console_model_command_ordering():
-    # The model-level (no-socket) ordering assertion from docs/protocols/uart.md: feeding a full
+    # The model-level (no-socket) ordering assertion from docs/design/protocols/uart.md: feeding a full
     # command yields the echo, then the response body, then the prompt, in order.
     c = Console()
     out = c.feed(b"printenv\r\n")

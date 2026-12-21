@@ -1,99 +1,109 @@
-# Protocol: BLE
+---
+description: "Connect to a BLE peripheral, list its GATT characteristics, read and write them, as gatttool and bluetoothctl do."
+search_fr: Bluetooth basse consommation, serrure, caractéristique, lecture, écriture, capture
+search:
+  boost: 3
+---
 
-**Status:** shape `packet` + `op`. Both backends work today: the `virtual` backend and the real
-`hci` (Linux BlueZ) backend, which drives real BLE GATT over BlueZ and needs the optional `[hci]`
-extra (`pip install espilon-probe[hci]`, pulling `bleak`; the dependency loads lazily in the
-bridge, never in the client core).
+# BLE
 
-Read `../protocol-conventions.md` first. This doc specifies `protocols/ble.py` and what a virtual
-backend must simulate; the same `probe gatt`/`sniff`/`inject`/`replay` commands drive the `hci`
-backend unchanged.
+Bluetooth Low Energy, as a GATT client: discover a peripheral, list its characteristics, read
+them, write them. This is what you do with `gatttool` or `bluetoothctl`'s GATT menu against a smart
+lock, a tracker or a sensor.
 
-## 1. What it models
+!!! lab "Try it on an Espilon lab"
+    The [BLE Smart Lock](https://learn.espilon.net/learn/labs/lab-ble-smart-lock) lab on Espilon
+    Learn runs this protocol. Start the lab, then point `probe` at the port its panel shows. Against
+    the lab, the commands of this page run without `--backend` and `--target`.
 
-BLE spans two surfaces in one protocol:
+    ```console
+    $ export ESP_PROBE=tcp://espilon.net:PORT
+    $ probe info
+    $ probe scan
+    $ probe gatt enum
+    $ probe gatt read 0x0011
+    ```
 
-- a **relay surface** - `scan`/`sniff`/`inject`/`replay` of raw advertising / Link-Layer PDUs. One
-  wire frame is one radio PDU.
-- a **stack surface** - `gatt enum`/`read`/`write` over `op()`. A GATT operation is NOT one PDU: on
-  real hardware it is connect, MTU exchange, ATT read/write (with Read Blob for long values), and
-  error mapping. The stack runs on the server / bridge side.
+    `PORT` is the number on the lab's panel. In PowerShell, the first line is:
 
-An operator with a BLE sniffer and a GATT client:
+    ```powershell
+    $env:ESP_PROBE="tcp://espilon.net:PORT"
+    ```
 
-- scan for advertisers, sniff advertising / LL PDUs to a pcap,
-- enumerate a peripheral's services and characteristics,
-- read / write a characteristic (including a write-to-unlock-then-read flow).
+    Handles and values differ from one device to the next: take them from `gatt enum`.
 
-Tradecraft mapping:
-
-| Real tool | probe verb |
+| Property | Value |
 |---|---|
-| `hcitool lescan` / sniffer capture | `probe scan` / `probe sniff -w cap.pcap` |
-| `gatttool --characteristics` | `probe gatt enum` |
-| `gatttool --char-read` | `probe gatt read --handle H` |
-| `gatttool --char-write-req` | `probe gatt write --handle H --hex ...` |
+| Shape | `transaction` on `hci`; a virtual lab may be `packet` with the `gatt` group |
+| Verbs | `scan`, `gatt` (`enum`, `read`, `write`); `sniff`, `inject`, `replay` only where a virtual target offers them |
+| Real backend | [`hci`](../hardware/hci.md), the host adapter through BlueZ (extra `[hci]`) |
+| Capture link type | 256, `LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR` (virtual targets that offer `sniff`) |
+| Reference | [`probe gatt`](../reference/cli/gatt.md), [core verbs](../reference/cli/core.md) |
 
-## 2. Shape and verb set
+## Find the peripheral
 
-Shape: PACKET on the relay surface, `op`-routed on the stack surface.
+```console
+$ probe --backend hci scan -t 5
+$ probe --backend hci scan -t 15 -c 1
+```
 
-Core verbs:
+`scan` lists the advertising devices: name, address, signal strength, manufacturer data. `-t`
+sets the listen window (3 s by default on `hci`), `-c` stops as soon as that many devices were
+seen. A device that rotates its address shows up under several addresses: listen longer.
 
-| Core verb | BLE | Notes |
-|---|---|---|
-| `scan` | OFFERED | enumerate advertisers |
-| `sniff` | OFFERED, BOUNDED | advertising / LL PDUs -> pcap; client enforces count / seconds |
-| `inject` | OFFERED | transmit a raw PDU |
-| `replay` | OFFERED | re-transmit captured PDUs; DLT-vs-session validated |
+## Enumerate, read, write
 
-Protocol verbs (group `gatt`), routed through `Backend.op`:
+```console
+$ probe --backend hci --target my-lock gatt enum
+$ probe --backend hci --target my-lock gatt read 0x0011
+$ probe --backend hci --target my-lock gatt read fff1
+$ probe --backend hci --target my-lock gatt write 0x0014 01
+$ probe --backend hci --target my-lock gatt write --no-response 0x0014 01
+```
 
-| CLI | op verb | args | returns |
-|---|---|---|---|
-| `probe gatt enum` | `gatt.enum` | - | `{services:[...], characteristics:[{handle, uuid, props}]}` |
-| `probe gatt read` | `gatt.read` | `handle` | `{value}` (hex) or `{error}` (ATT code) |
-| `probe gatt write` | `gatt.write` | `handle`, `value` (hex) | `{ok}` or `{error}` (ATT code) |
+- `--target` is the peripheral's address or its advertised name.
+- `gatt enum` prints one line per characteristic, sorted by handle: handle, UUID, properties.
+- A characteristic is named by its handle (`0x0011`, or `17`) or by its UUID exactly as
+  `gatt enum` prints it.
+- `gatt read` prints the value as text when it is printable, as hex otherwise.
+- `gatt write` takes the value in hex. By default it is a Write Request: the peripheral answers,
+  and a refusal is reported. `--no-response` sends a Write Command, which the peripheral never
+  acknowledges.
 
-An op that the peripheral refuses returns an ATT error code, which the CLI renders deterministically
-(the way UDS renders a negative-response code) so the error path is comparable. The named codes are
-in `protocols/ble.py::ATT_ERRORS` (e.g. `0x02` Read Not Permitted, `0x03` Write Not Permitted,
-`0x05` Insufficient Authentication, `0x0A` Attribute Not Found).
+Against a lab, the same commands run without `--backend hci` and `--target`, once `ESP_PROBE`
+points at it (`tcp://espilon.net:PORT`, box above).
 
-## 3. DLT and capture representation
+## ATT errors
 
-Sniff/replay use `DLT_BLUETOOTH_LE_LL_WITH_PHDR` (256), so a pcap opens cleanly in
-wireshark/tshark. A frame under DLT 256 must carry the FULL layering that link type requires - LE
-pseudo-header + Link Layer data PDU + L2CAP + ATT - not a bare ATT PDU. `unlock_write_frame` builds
-exactly that, so a captured write dissects as `btatt.opcode == 0x12`; a bare ATT PDU under DLT 256
-does NOT dissect. `replay` validates the capture DLT against the active protocol and refuses a
-non-BLE pcap with `ProbeError` (rule 5).
+A refusal from the peripheral is an ATT error, printed with its code and name, exit status 1:
 
-## 4. What a virtual target must simulate
+```text
+probe: ATT error 0x02 (Read Not Permitted)
+probe: ATT error 0x03 (Write Not Permitted)
+```
 
-A virtual target exposes a peripheral model:
+Other common codes: `0x01` Invalid Handle, `0x05` Insufficient Authentication, `0x08` Insufficient
+Authorization, `0x0A` Attribute Not Found, `0x0F` Insufficient Encryption. A characteristic behind
+pairing answers `0x05` or `0x0F`: `probe` does not pair.
 
-- an advertising set: `AdvA` + AD structures (flags, names, manufacturer data), built and parsed
-  faithfully, so `scan`/`sniff` see well-formed advertising PDUs.
-- a GATT attribute table: handles -> `{uuid, props}`, with read/write branches and the ATT
-  error-code table, so a write to a read-only characteristic returns `0x03`, not a guess. A
-  reference `GattServer` owns the discovery handle layout (declaration + value + CCCD handles), the
-  MTU, and read-blob fragmentation, so a target declares only its attribute table and the layout /
-  error codes become correct by construction.
-- a gated value: a characteristic that only becomes readable after the correct write (write-to-
-  unlock, then read), delivered over the wire as the read result.
+## A session that holds
 
-Same-commands-transfer note: the identical `probe gatt`/`sniff`/`inject`/`replay` commands are meant
-to run against the real `hci` backend (a `probe-bridge --medium hci` over BlueZ: HCI socket /
-D-Bus), which relays raw PDUs for scan/sniff/inject and drives the BlueZ GATT client (connect, MTU,
-ATT read/write, error mapping) for the `gatt.*` ops. The protocol module and CLI do not change; only
-the backend swaps. SMP / pairing (real ECDH / AES-CMAC) is a separate, harder model, scoped only
-when an objective is pairing.
+With `hci`, the first `gatt` command connects and a background bridge keeps the connection; the
+next commands reuse it. A write that unlocks something and the read that follows happen on the same
+link, as in one gatttool session. The bridge disconnects after 120 s without a command.
 
-## 5. Contract items touched
+## Capture, where a target offers it
 
-- `Capabilities.shape` - BLE uses the packet shape plus `op`-routed `gatt` verbs.
-- `op()` carries every GATT transaction; the ATT error path renders deterministically.
-- `replay` DLT-vs-session validation (must reject a non-256 pcap) and the full DLT-256 layering.
-- The sniff client-bound (rule 4).
-- No new Backend method and no new wire message type: `sniff`/`inject`/`replay`/`op` cover BLE.
+`hci` has no `sniff`: a host adapter is a central, not a sniffer. A virtual BLE lab can model the
+radio and offer `sniff`, `inject` and `replay` of advertising and link-layer packets, written as
+pcap with link type 256, which Wireshark dissects down to ATT. `probe info` shows whether the
+target offers them.
+
+## From the tools you know
+
+| You would type | With probe |
+|---|---|
+| `bluetoothctl scan on` | `probe --backend hci scan -t 10` |
+| `gatttool -b <addr> --characteristics` | `probe --backend hci --target <addr> gatt enum` |
+| `gatttool -b <addr> --char-read -a 0x0011` | `probe --backend hci --target <addr> gatt read 0x0011` |
+| `gatttool -b <addr> --char-write-req -a 0x0014 -n 01` | `probe --backend hci --target <addr> gatt write 0x0014 01` |

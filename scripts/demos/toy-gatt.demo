@@ -1,0 +1,9 @@
+# title: A target over TCP: info, scan, then GATT reads and a write on the toy lock
+target: toy_target
+$ export ESP_PROBE=tcp://127.0.0.1:41000
+$ probe info
+$ probe scan
+$ probe gatt read 0x0003
+$ probe gatt write 0x0002 01
+$ probe gatt read 0x0003
+pause 1

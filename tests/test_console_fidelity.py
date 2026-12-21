@@ -18,6 +18,8 @@ from conformance.virtual_bridge import VirtualConsoleBridge
 from espilon_probe.cli import _make_backend
 from espilon_probe.core import console
 
+from _host import needs_pty
+
 
 class RecordingConsole(Console):
     """A Console that also records every input byte it is fed - the device-visible input stream."""
@@ -90,6 +92,7 @@ def _console_against(backend_name: str, target: str, script) -> int:
     return code
 
 
+@needs_pty
 def test_console_same_tape_virtual_and_pty_serial_device_visible_identical():
     # Bare CR is the REAL Enter (probe's default --eol cr is pass-through), and the pilot Console
     # dispatches on CR - so this is exactly what a `screen`/picocom user types. The device must see

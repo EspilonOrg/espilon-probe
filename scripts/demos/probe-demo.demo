@@ -1,0 +1,4 @@
+# title: probe demo: a toy BLE lock driven by the real client, no hardware
+# hold: 9
+$ probe demo
+pause 1

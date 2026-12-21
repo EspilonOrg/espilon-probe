@@ -1,0 +1,197 @@
+Script started on 2026-12-19 15:04:50+01:00 [COMMAND="./runbook-A-M4-rejeu.sh" <not executed on terminal>]
+
+### R0 état
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.01
+$ daemon_pids
+run/espilon-probe/[masked].json: {"port": 34157, "pid": 170939}
+rc=0 t=0.00
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help -t 1
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.31
+
+### S22 send help ; send printenv --eol crlf (rejeu)
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help | tee S22-help.out
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.23
+$ grep -c "commands: help printenv echo <text>" S22-help.out; grep -o "boot> " S22-help.out | wc -l
+1
+1
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send printenv --eol crlf | tee S22-printenv.out
+printenv
+bootcmd=run distro_bootcmd
+baudrate=115200
+ver=pilot-1
+boot> rc=0 t=0.22
+$ grep -c "ver=pilot-1" S22-printenv.out; grep -o "boot> " S22-printenv.out | wc -l
+1
+1
+rc=0 t=0.00
+
+### S23 --baud sur CDC-ACM (rejeu)
+$ probe --backend serial --target /dev/serial/by-id/[masked] --baud 57600 uart send help -t 1 | tee S23-57600.out
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.27
+$ stty -F $ESP speed
+57600
+rc=0 t=0.00
+$ probe --backend serial --target /dev/serial/by-id/[masked] --baud 115200 uart send help -t 1 | tee S23-115200.out
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.22
+$ stty -F $ESP speed
+115200
+rc=0 t=0.00
+$ grep -c "commands:" S23-57600.out S23-115200.out
+S23-57600.out:1
+S23-115200.out:1
+rc=0 t=0.00
+
+### S24 console pilotée (rejeu)
+$ (sleep 1; printf 'help\r'; sleep 1; printf '\035') | script -q -E never -c "probe --backend serial --target /dev/serial/by-id/[masked] uart console" /dev/null | tee S24.out
+[probe] attached to /dev/serial/by-id/[masked] (uart, 115200 baud) - escape: Ctrl-]
+help
+commands: help printenv echo <text>
+boot> [probe] detached
+rc=0 t=2.03
+$ grep -c "commands: help printenv echo <text>" S24.out
+1
+rc=0 t=0.01
+
+### S07-bis send --expect
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help --expect '^help'
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.22
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help --expect 'pong'
+help
+commands: help printenv echo <text>
+boot> probe: expected pattern 'pong' not found in the response
+rc=1 t=0.22
+
+### S08b rafale 4096 octets, ligne 'x ...' (réponse courte, pas de blocage)
+$ wc -c S08b-in.txt; sha256sum S08b-in.txt
+4096 S08b-in.txt
+c429e9a9bda13ad67e731ac752df34ba615053e3f8f79641c6d1a296a280397c  S08b-in.txt
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08b-in.txt)"
+wrote 4096 byte(s)
+rc=0 t=0.12
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08b.out
+rc=0 t=0.29
+$ wc -c S08b.out; sha256sum S08b.out; cmp S08b-in.txt S08b.out && echo IDENTIQUE
+3136 S08b.out
+02457115ebf4b4d775826ac798758d57c81d77da1640c17f194a52a0ef1a8288  S08b.out
+S08b-in.txt S08b.out differ: char 2177, line 1
+rc=1 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send "" -t 1 | od -c | head -4
+0000000  \r  \n   u   n   k   n   o   w   n       c   o   m   m   a   n
+0000020   d   :       x  \r  \n   b   o   o   t   >    
+0000034
+rc=0 t=0.26
+
+### S08c même ligne de 4096 octets en 8 écritures de 512, lecture après chacune
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08c-part0.txt)"
+wrote 512 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 >> S08c.out
+rc=0 t=0.23
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08c-part1.txt)"
+wrote 512 byte(s)
+rc=0 t=0.08
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 >> S08c.out
+rc=0 t=0.23
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08c-part2.txt)"
+wrote 512 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 >> S08c.out
+rc=0 t=0.24
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08c-part3.txt)"
+wrote 512 byte(s)
+rc=0 t=0.08
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 >> S08c.out
+rc=0 t=0.24
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08c-part4.txt)"
+wrote 512 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 >> S08c.out
+rc=0 t=0.23
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08c-part5.txt)"
+wrote 512 byte(s)
+rc=0 t=0.14
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 >> S08c.out
+rc=0 t=0.25
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08c-part6.txt)"
+wrote 512 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 >> S08c.out
+rc=0 t=0.23
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08c-part7.txt)"
+wrote 512 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 >> S08c.out
+rc=0 t=0.24
+$ wc -c S08c.out; sha256sum S08c.out S08b-in.txt; cmp S08b-in.txt S08c.out && echo IDENTIQUE
+4096 S08c.out
+c429e9a9bda13ad67e731ac752df34ba615053e3f8f79641c6d1a296a280397c  S08c.out
+c429e9a9bda13ad67e731ac752df34ba615053e3f8f79641c6d1a296a280397c  S08b-in.txt
+IDENTIQUE
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send "" -t 1 | od -c | head -4
+0000000  \r  \n   u   n   k   n   o   w   n       c   o   m   m   a   n
+0000020   d   :       x  \r  \n   b   o   o   t   >    
+0000034
+rc=0 t=0.24
+
+### S08d rafale 1000 octets
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08d-in.txt)"
+wrote 1000 byte(s)
+rc=0 t=0.10
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08d.out
+rc=0 t=0.24
+$ wc -c S08d.out; cmp S08d-in.txt S08d.out && echo IDENTIQUE
+1000 S08d.out
+IDENTIQUE
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send "" -t 1 | od -c | head -4
+0000000  \r  \n   u   n   k   n   o   w   n       c   o   m   m   a   n
+0000020   d   :       x  \r  \n   b   o   o   t   >    
+0000034
+rc=0 t=0.22
+
+### S08e rafale 2048 octets
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08e-in.txt)"
+wrote 2048 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08e.out
+rc=0 t=0.24
+$ wc -c S08e.out; cmp S08e-in.txt S08e.out && echo IDENTIQUE
+2048 S08e.out
+IDENTIQUE
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send "" -t 1 | od -c | head -4
+0000000  \r  \n   u   n   k   n   o   w   n       c   o   m   m   a   n
+0000020   d   :       x  \r  \n   b   o   o   t   >    
+0000034
+rc=0 t=0.22
+
+### SANTÉ finale
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help -t 1
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.22
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.01
+$ daemon_pids
+run/espilon-probe/[masked].json: {"port": 36821, "pid": 205692}
+rc=0 t=0.01
+
+### FIN
+
+Script done on 2026-12-19 15:04:59+01:00 [COMMAND_EXIT_CODE="0"]

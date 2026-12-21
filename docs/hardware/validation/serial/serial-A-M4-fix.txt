@@ -1,0 +1,166 @@
+Script started on 2026-12-19 15:21:45+01:00 [COMMAND="./runbook-A-M4-fix.sh" <not executed on terminal>]
+
+### F0 état
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.01
+$ daemon_pids
+run/espilon-probe/[masked].json: {"port": 39131, "pid": 380833}
+rc=0 t=0.00
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help -t 1
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.32
+
+### S08 essai fix-1 : une rafale de 4096 octets, aucun octet perdu
+$ wc -c S08-in.txt; sha256sum S08-in.txt
+4096 S08-in.txt
+85ecfc8853a01f2f02d60e3e5c424f228f17d838103c55a64dfaefc9a5d8d821  S08-in.txt
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08-in.txt)"
+wrote 4096 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08-fix1.out
+rc=0 t=0.28
+$ wc -c S08-fix1.out; sha256sum S08-fix1.out; cmp S08-in.txt S08-fix1.out && echo IDENTIQUE
+4096 S08-fix1.out
+85ecfc8853a01f2f02d60e3e5c424f228f17d838103c55a64dfaefc9a5d8d821  S08-fix1.out
+IDENTIQUE
+rc=0 t=0.01
+# remise à zéro (CR) : réponse 'unknown command: <2048 octets>' (LINE_MAX), bloquait l'ancien firmware
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write $'\r'
+wrote 1 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08-fix1-cr.out
+rc=0 t=0.58
+$ wc -c S08-fix1-cr.out; tail -c 8 S08-fix1-cr.out | od -c | head -2
+2075 S08-fix1-cr.out
+0000000  \r  \n   b   o   o   t   >    
+0000010
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help -t 1 --expect 'commands: help'
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.25
+
+### S08 essai fix-2 : une rafale de 4096 octets, aucun octet perdu
+$ wc -c S08-in.txt; sha256sum S08-in.txt
+4096 S08-in.txt
+85ecfc8853a01f2f02d60e3e5c424f228f17d838103c55a64dfaefc9a5d8d821  S08-in.txt
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08-in.txt)"
+wrote 4096 byte(s)
+rc=0 t=0.13
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08-fix2.out
+rc=0 t=0.23
+$ wc -c S08-fix2.out; sha256sum S08-fix2.out; cmp S08-in.txt S08-fix2.out && echo IDENTIQUE
+4096 S08-fix2.out
+85ecfc8853a01f2f02d60e3e5c424f228f17d838103c55a64dfaefc9a5d8d821  S08-fix2.out
+IDENTIQUE
+rc=0 t=0.00
+# remise à zéro (CR) : réponse 'unknown command: <2048 octets>' (LINE_MAX), bloquait l'ancien firmware
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write $'\r'
+wrote 1 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08-fix2-cr.out
+rc=0 t=0.23
+$ wc -c S08-fix2-cr.out; tail -c 8 S08-fix2-cr.out | od -c | head -2
+2075 S08-fix2-cr.out
+0000000  \r  \n   b   o   o   t   >    
+0000010
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help -t 1 --expect 'commands: help'
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.20
+
+### S08 essai fix-3 : une rafale de 4096 octets, aucun octet perdu
+$ wc -c S08-in.txt; sha256sum S08-in.txt
+4096 S08-in.txt
+85ecfc8853a01f2f02d60e3e5c424f228f17d838103c55a64dfaefc9a5d8d821  S08-in.txt
+rc=0 t=0.00
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write "$(cat S08-in.txt)"
+wrote 4096 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08-fix3.out
+rc=0 t=0.24
+$ wc -c S08-fix3.out; sha256sum S08-fix3.out; cmp S08-in.txt S08-fix3.out && echo IDENTIQUE
+4096 S08-fix3.out
+85ecfc8853a01f2f02d60e3e5c424f228f17d838103c55a64dfaefc9a5d8d821  S08-fix3.out
+IDENTIQUE
+rc=0 t=0.01
+# remise à zéro (CR) : réponse 'unknown command: <2048 octets>' (LINE_MAX), bloquait l'ancien firmware
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart write $'\r'
+wrote 1 byte(s)
+rc=0 t=0.09
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart read -t 1 > S08-fix3-cr.out
+rc=0 t=0.24
+$ wc -c S08-fix3-cr.out; tail -c 8 S08-fix3-cr.out | od -c | head -2
+2075 S08-fix3-cr.out
+0000000  \r  \n   b   o   o   t   >    
+0000010
+rc=0 t=0.00
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help -t 1 --expect 'commands: help'
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.20
+
+### FW2 ancien cas bloquant : echo d'un argument de 300 octets
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send "echo $A300" -t 1 > FW2-fix.out
+rc=0 t=0.24
+$ wc -c FW2-fix.out; grep -c "^A\{300\}" FW2-fix.out; tail -c 8 FW2-fix.out | od -c | head -2
+615 FW2-fix.out
+1
+0000000  \r  \n   b   o   o   t   >    
+0000010
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help -t 1 --expect 'commands: help'
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.21
+
+### S22 send help ; send printenv --eol crlf (non-régression)
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send help | tee S22-fix-help.out
+help
+commands: help printenv echo <text>
+boot> rc=0 t=0.20
+$ grep -c "commands: help printenv echo <text>" S22-fix-help.out; grep -o "boot> " S22-fix-help.out | wc -l
+1
+1
+rc=0 t=0.01
+$ probe --backend serial --target /dev/serial/by-id/[masked] uart send printenv --eol crlf | tee S22-fix-printenv.out
+printenv
+bootcmd=run distro_bootcmd
+baudrate=115200
+ver=pilot-1
+boot> rc=0 t=0.21
+$ grep -c "ver=pilot-1" S22-fix-printenv.out; grep -o "boot> " S22-fix-printenv.out | wc -l
+1
+1
+rc=0 t=0.01
+
+### S24 console pilotée (non-régression)
+$ (sleep 1; printf 'help\r'; sleep 1; printf '\035') | script -q -E never -c "probe --backend serial --target /dev/serial/by-id/[masked] uart console" /dev/null | tee S24-fix.out
+[probe] attached to /dev/serial/by-id/[masked] (uart, 115200 baud) - escape: Ctrl-]
+help
+commands: help printenv echo <text>
+boot> [probe] detached
+rc=0 t=2.28
+$ grep -c "commands: help printenv echo <text>" S24-fix.out; grep -c "\[probe\] attached to" S24-fix.out; grep -c "\[probe\] detached" S24-fix.out
+1
+1
+1
+rc=0 t=0.01
+
+### ARRÊT du daemon auto par son PID exact
+$ daemon_pids
+run/espilon-probe/[masked].json: {"port": 38003, "pid": 382538}
+rc=0 t=0.00
+kill 382538
+$ usbstate
+usb: devnum=94 by-id=../../ttyACM0
+rc=0 t=0.01
+
+### FIN
+
+Script done on 2026-12-19 15:21:52+01:00 [COMMAND_EXIT_CODE="0"]

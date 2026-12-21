@@ -1,7 +1,7 @@
 """ESP protocol: ESP32 eFuse / secure-boot / flash-encryption transactions over Backend.op.
 
 Shape: TRANSACTION + read-only CONSOLE (the composite `op_console` medium, see
-docs/protocols/esp.md). The `esp` verbs are DOWNLOAD-mode transactions (burn eFuses / key
+docs/design/protocols/esp.md). The `esp` verbs are DOWNLOAD-mode transactions (burn eFuses / key
 blocks, set read-protection, write/read flash, reboot); the boot BANNER is the read-only serial
 console reached by the existing `uart` verbs (`probe uart read`). So this module carries only the
 download-mode transactions; the banner needs no code here (the client already speaks the raw
@@ -23,6 +23,7 @@ from __future__ import annotations
 from ..core.backend import Backend
 from ..core.errors import ProbeError
 from ..core.frame import DLT_USER_PROBE_ESP
+from ..core.render import safe_text as _safe_text
 
 PROTOCOL = "esp"
 VERBS = ["scan", "esp", "uart"]
@@ -43,7 +44,7 @@ def _result(backend: Backend, verb: str, **kwargs) -> dict:
     if res is None:
         raise ProbeError(f"backend returned a null result for {verb}")
     if not isinstance(res, dict):
-        raise ProbeError(f"backend returned a non-object result for {verb}: {res!r}")
+        raise ProbeError(f"backend returned a non-object result for {verb}: '{_safe_text(res, limit=80)}'")
     return res
 
 
@@ -60,7 +61,7 @@ def _hex_arg(data: str, field: str) -> str:
     try:
         raw = bytes.fromhex(cleaned)
     except (ValueError, TypeError):
-        raise ProbeError(f"invalid {field} {data!r} (expected hex bytes, e.g. deadbeef)")
+        raise ProbeError(f"invalid {field} '{_safe_text(data, limit=80)}' (expected hex bytes, e.g. deadbeef)")
     return raw.hex()
 
 
@@ -69,20 +70,20 @@ def _validate_block(block: str) -> str:
     name = str(block).lower()
     if name not in KEY_BLOCKS:
         known = ", ".join(KEY_BLOCKS)
-        raise ProbeError(f"unknown key block {block!r} (expected one of: {known})")
+        raise ProbeError(f"unknown key block '{_safe_text(block, limit=80)}' (expected one of: {known})")
     return name
 
 
 def _parse_value(value, field: str) -> int:
     """Coerce an operator eFuse value (int, or 0x../decimal string) to int, else a clean error."""
     if isinstance(value, bool):
-        raise ProbeError(f"invalid {field} {value!r} (expected an integer)")
+        raise ProbeError(f"invalid {field} '{_safe_text(value, limit=80)}' (expected an integer)")
     if isinstance(value, int):
         return value
     try:
         return int(str(value), 0)
     except (ValueError, TypeError):
-        raise ProbeError(f"invalid {field} {value!r} (expected an integer, e.g. 1 or 0x1)")
+        raise ProbeError(f"invalid {field} '{_safe_text(value, limit=80)}' (expected an integer, e.g. 1 or 0x1)")
 
 
 # named transactions (used by the CLI dispatch and by tests/scripts)

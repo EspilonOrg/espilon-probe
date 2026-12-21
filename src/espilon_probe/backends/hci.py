@@ -27,7 +27,7 @@ tunnel connection; it does NOT kill the daemon (that is the whole point of persi
 
 from __future__ import annotations
 
-from .serial import _ensure_bridge
+from .serial import _ensure_bridge, release_bridge
 from .virtual import VirtualBackend
 
 # The endpoint a scan-only spawn carries (mirrors bridges.media.hci.NO_TARGET, matched by string so
@@ -38,16 +38,19 @@ _NO_TARGET = "any"
 class HciBackend(VirtualBackend):
     _transport_label = "hci"
 
-    def __init__(self, target: str | None = None, baud: int = 115200):
+    def __init__(self, target: str | None = None, baud: int | None = None):
         # The tunnel target is not known until we discover/spawn the daemon (set in open()).
         super().__init__(target=None, baud=baud)
         # The peripheral to connect to for gatt; _NO_TARGET means scan-only (no connection).
         self.endpoint = target or _NO_TARGET
 
     def open(self) -> None:
-        port = _ensure_bridge("hci", self.endpoint, self.baud)   # reuse serial.py's rendezvous
+        port, self.token = _ensure_bridge("hci", self.endpoint, self.baud)   # reuse serial.py's rendezvous
         self.target = f"tcp://127.0.0.1:{port}"
         super().open()
+
+    def release(self) -> bool:
+        return release_bridge("hci", self.endpoint)
 
     # close() is inherited from VirtualBackend: it closes ONLY the tunnel connection. The daemon is
     # persistent and retires on its own idle timeout / medium close; we deliberately do not kill it.
