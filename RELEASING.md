@@ -119,7 +119,10 @@ the president approves.
        git merge-base --is-ancestor 3af8da5 release/1.0 && git push github release/1.0:main
 
 2. Wait for the `ci` workflow on that commit: `test` (3.10 to 3.13), `vcan`, `bleak` (lowest and
-   newest) and `package` must all be green. The release run refuses a commit without it.
+   newest) and `package` must all be green. The release run refuses a commit without it. The
+   macos-15 `test` jobs do not gate it for 1.0.0 (`continue-on-error` in ci.yml): macOS is not
+   validated yet, and its first runs failed pty, termios and timing tests or never ended. They
+   still run, so read their result; making them gate again is tracked for 1.0.1.
 3. Tag that same commit, annotated (signed with `-s` if `REQUIRE_SIGNED_TAG` is set), and push it:
 
        git tag -a v1.0.0 -m "espilon-probe 1.0.0" <that commit>

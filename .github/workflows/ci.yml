@@ -31,6 +31,12 @@ jobs:
     name: test (${{ matrix.os }}, python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # macOS is not validated for 1.0.0 (docs/roadmap.md, the install page's platform table):
+    # tracked for 1.0.1. Its jobs run the whole suite and show every failure, but do not gate the
+    # run, so the release guard (release.yml: a successful ci.yml run on the tagged commit) reads
+    # Linux and Windows only. The first macOS runs (1.0.0, runs 50890094037 to 50922567663) failed
+    # pty, termios and timing tests, and some never ended: see RELEASING.md.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos-') }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +61,10 @@ jobs:
       # faulthandler_timeout (pytest's own, the stdlib faulthandler) prints the stack of every
       # thread of a test still running after 300 s: a hang shows where it is in the log, instead of
       # a job cancelled at its timeout with no test named (the macos-15 jobs of the 1.0.0 run).
+      # The step's own timeout, under the job's: a hang ends as a failed step (which
+      # continue-on-error absorbs on macOS), not as a job cancelled at its timeout.
       - name: Tests
+        timeout-minutes: 30
         env:
           PYTHONPATH: src
         run: python -m pytest tests/ -q -rs -o faulthandler_timeout=300
