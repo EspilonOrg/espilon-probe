@@ -52,10 +52,13 @@ jobs:
       # runs them), bleak's contract (the `bleak` job), the hardware legs (no board on a runner).
       # On macOS and Windows also every test that names a facility the host lacks.
       # The suite runs from the source tree; the steps below test the installed wheel.
+      # faulthandler_timeout (pytest's own, the stdlib faulthandler) prints the stack of every
+      # thread of a test still running after 300 s: a hang shows where it is in the log, instead of
+      # a job cancelled at its timeout with no test named (the macos-15 jobs of the 1.0.0 run).
       - name: Tests
         env:
           PYTHONPATH: src
-        run: python -m pytest tests/ -q -rs
+        run: python -m pytest tests/ -q -rs -o faulthandler_timeout=300
       - name: Install the build chain, pinned by hash
         run: python -m pip install --require-hashes -r .github/release-requirements.txt
       - name: Build the wheel and the sdist
