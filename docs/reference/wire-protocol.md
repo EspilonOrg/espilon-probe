@@ -403,7 +403,7 @@ A server that cannot upgrade answers `error`, and the client reports
 `stream upgrade refused by bridge (no stream_ready)`.
 
 A server SHOULD send device output as it comes, with Nagle's algorithm off on the connection
-(`TCP_NODELAY`), as `probe-bridge` does. With it on, a small send waits for the client to
+once it is a stream (`TCP_NODELAY`), as `probe-bridge` does from `stream_ready` on. With it on, a small send waits for the client to
 acknowledge the one before, and a client that only reads acknowledges late (100 to 200 ms on
 macOS, up to 200 ms on Windows or across a network): output that comes in small pieces then
 reaches the client with pauses longer than the idle gap below, and the read ends at the first one.
