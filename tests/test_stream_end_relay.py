@@ -161,8 +161,10 @@ def test_a_bridge_that_goes_away_through_a_relay_that_holds_small_writes_back(bo
     relay can hold the bridge's small writes until the client's late acknowledgement and so make
     a pause longer than the idle gap (on macOS, 100 to 200 ms): the read then ends there, exit 0,
     what came so far printed and nothing more. That is the documented limit (wire-protocol.md
-    section 6.3, what remains), so it is an expected failure, and only when it happens: a read
-    that does see the cut must report it exactly as through any other relay."""
+    section 6.3, what remains), so it is an expected failure, and only when it happens: the read
+    must have ended BEFORE the bridge was stopped. A read still running when the bridge goes
+    must report the cut exactly as through any other relay: a client that took an orderly close
+    for the end of the stream (the rc5 bug) fails here, not xfails."""
     path, _ = board
     bridge, port = _bridge(path)
     relay = Relay(port, nodelay=False)
@@ -170,6 +172,7 @@ def test_a_bridge_that_goes_away_through_a_relay_that_holds_small_writes_back(bo
     try:
         reader, got = _reader(relay.port)
         time.sleep(0.2)
+        ended_first = reader.poll() is not None     # the relay's pause ended it already
         t0 = time.monotonic()
         bridge.send_signal({"sigterm": signal.SIGTERM, "sigkill": signal.SIGKILL}[how])
         rc, out, err, took = _finish(reader, got, t0)
@@ -177,20 +180,21 @@ def test_a_bridge_that_goes_away_through_a_relay_that_holds_small_writes_back(bo
         _stop(reader, bridge)
         relay.drop()
     assert out.startswith(b"line "), out[:80]
-    if rc == 0 and err == "":
+    if ended_first:
+        assert rc == 0 and CUT not in err, (rc, err)
         pytest.xfail("the relay's own pause ended the read before the cut (wire-protocol 6.3)")
     assert rc == 1, (how, rc, err)
     assert err.startswith(CUT) and err.count("\n") == 1, err
     assert took < 3, took
 
 
-@pytest.mark.xfail(strict=True, reason="a pause longer than the idle gap ends a read, exit 0, "
-                                       "whatever the bridge does: wire-protocol.md section 6.3")
-def test_a_stall_on_the_path_longer_than_the_idle_gap_still_ends_the_read():
-    """Nagle off everywhere probe has a say, and one 150 ms stall mid-stream (a retransmit, a
-    Wi-Fi hiccup): the read ends at it, with exit 0, and the bridge killed afterwards is heard by
-    nobody. The assertions say what should happen; strict, so a client that one day tells a stall
-    from the end fails here until the mark is removed."""
+def test_a_stall_on_the_path_longer_than_the_idle_gap_ends_the_read_as_documented():
+    """The documented limit, asserted as it is (wire-protocol.md section 6.3, what remains): Nagle
+    off everywhere probe has a say, and one 150 ms stall mid-stream (a retransmit, a Wi-Fi
+    hiccup) ends the read there, exit 0, with what came and no cut said, before the bridge is
+    killed; the kill is then heard by nobody. Every step before the stall is asserted as in any
+    other test here, so a bridge that sends nothing fails it. A client that one day tells a stall
+    from the end of the output fails it too: then this test and section 6.3 change together."""
     master, slave = os.openpty()
     stop = threading.Event()
 
@@ -209,11 +213,14 @@ def test_a_stall_on_the_path_longer_than_the_idle_gap_still_ends_the_read():
     try:
         bridge, port = _bridge(os.ttyname(slave))
         relay = Relay(port, stall=(0.2, 0.15))
-        reader, got = _reader(relay.port)
-        time.sleep(1.0)
-        t0 = time.monotonic()
+        reader, got = _reader(relay.port)               # asserts the first byte came
+        try:
+            reader.wait(timeout=5)                      # ended by the stall, on its own
+        except subprocess.TimeoutExpired:
+            pass
+        ended_first = reader.poll() is not None
         bridge.send_signal(signal.SIGKILL)
-        rc, out, err, took = _finish(reader, got, t0)
+        rc, out, err, took = _finish(reader, got, time.monotonic())
     finally:
         _stop(reader, bridge)
         if relay is not None:
@@ -222,8 +229,10 @@ def test_a_stall_on_the_path_longer_than_the_idle_gap_still_ends_the_read():
         talker.join(2)
         os.close(master)
         os.close(slave)
-    assert rc == 1, (rc, err)
-    assert err.startswith(CUT), err
+    assert ended_first, "the read was still running 5 s after its stall"
+    assert rc == 0, (rc, err)
+    assert out.startswith(b"line "), out[:80]
+    assert CUT not in err and err == "", err
 
 
 def test_the_relay_carries_a_read_nobody_cuts_unchanged(board):
