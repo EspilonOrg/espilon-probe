@@ -260,6 +260,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--attempts", type=int, default=10,
                     help="index mode: install attempts, 30 s apart (default 10)")
     args = ap.parse_args(argv)
+    # Absolute now, against the directory the script was called from: pip and every check run in
+    # a scratch directory, where a relative `--dist dist` (release.yml) names nothing.
+    args.dist = os.path.abspath(args.dist)
+    if args.same_as is not None:
+        args.same_as = os.path.abspath(args.same_as)
     try:
         version = args.expect_version or source_version()
         wheel = None
