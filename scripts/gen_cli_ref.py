@@ -65,6 +65,7 @@ NOTES = {
     "wizard": "A numbered-menu front end over the same commands, for a first session: it lists the "
               "backends it finds on this machine, runs the action you pick and prints the command it "
               "ran. See [probe demo and the wizard](../../getting-started/demo.md#the-guided-wizard).",
+    "shell": "Each line is a command of this reference without `probe`. See\n[the shell for a lab](../../getting-started/demo.md#the-shell-for-a-lab).",
 }
 
 SEARCH_BOOST = 4

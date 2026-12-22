@@ -281,6 +281,7 @@ LEAVES = {
 # Leaves this harness cannot drive, each with why and where its options are proven instead.
 EXEMPT = {
     ("wizard",): "interactive menu, needs a terminal; it declares no option",
+    ("shell",): "a prompt, needs a terminal; it declares no option; tests/test_shell.py",
     ("demo",): "runs its own bundled target; it declares no option",
     ("release",): "stops a local bridge, declares no option; tests/test_release.py",
     ("uart", "console"): "needs an interactive terminal; tests/test_console.py drives --local-echo, "
@@ -466,7 +467,7 @@ def test_every_option_has_an_effect_or_is_refused(path, dest, is_global, proto, 
 
 def test_every_leaf_is_walked_or_exempt():
     leaves = set(_leaf_parsers())
-    assert len(leaves) == 46
+    assert len(leaves) == 47
     assert leaves == set(LEAVES) | set(EXEMPT)
 
 

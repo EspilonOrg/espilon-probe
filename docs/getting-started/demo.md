@@ -97,6 +97,41 @@ looking, without opening anything. You pick a number, it scans, you pick a devic
 `probe use` file only when you answer `y` to its save prompt. `0` quits, `b` goes back. It needs
 an interactive terminal; in a script or a pipe, use the commands.
 
+## The shell for a lab
+
+```console
+$ probe shell
+```
+
+`probe shell` keeps the address of your lab between commands. Start the lab, then paste the line
+its page gives you, `export ESP_PROBE=...` or the PowerShell one. When `ESP_PROBE` is already set,
+it connects on its own.
+
+```text
+probe> export ESP_PROBE=tcp://espilon.net:PORT
+connected to espilon.net:PORT: ble 'demo-door-lock'
+commands: info scan ls read write   (help for more)
+probe(espilon.net:PORT)> read 0x0003
+locked
+probe(espilon.net:PORT)> cli
+probe --target tcp://espilon.net:PORT gatt read 0x0003
+```
+
+- The commands are those of the command line, without `probe`. Those of the lab's own protocol lose
+  their group too: `read` is `gatt read` on a BLE lab and `uart read` on a UART one. The full form
+  works as well, so a line copied from a course can be pasted as it is.
+- `help` lists what this lab can do, and `cli` shows the last command as you would type it outside.
+- On a UART lab, `send led on` needs no quotes, and `baud 9600` changes the line rate for the
+  commands that follow: that is how you look for the right one.
+- You can take your time: no connection stays open between two commands, and a second terminal can
+  use the lab too.
+- When the lab stops or reaches its time limit, the prompt says `lost`. Start it again on its page
+  and paste the new line: the port changes. When another kind of lab answers at the old address,
+  nothing is sent to it.
+- `disconnect` forgets the lab, it does not stop it: that is done on its page.
+
+It is for labs. For a device on this machine, use the commands with `--backend`.
+
 ## Next
 
 - [Your first target](first-target.md): run the same toy as a separate process and point `probe`

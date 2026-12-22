@@ -35,7 +35,7 @@ exit status: 0 success, 1 the operation failed, 2 usage error
 
 | Page | Verbs |
 |---|---|
-| [Core verbs](core.md) | `use`, `wizard`, `demo`, `info`, `release`, `scan`, `sniff`, `inject`, `replay` |
+| [Core verbs](core.md) | `use`, `wizard`, `shell`, `demo`, `info`, `release`, `scan`, `sniff`, `inject`, `replay` |
 | [BLE GATT](gatt.md) | `gatt` |
 | [CAN](can.md) | `can` |
 | [UART](uart.md) | `uart` |

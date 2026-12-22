@@ -56,7 +56,7 @@ LEAF_ARGS = {
     ("esp", "write-flash"): ["app", "00"], ("esp", "read-flash"): ["app"],
     ("use",): ["--show"],
 }
-NOT_A_TARGET = {("wizard",), ("demo",), ("uart", "console")}
+NOT_A_TARGET = {("wizard",), ("shell",), ("demo",), ("uart", "console")}
 RAW_STDOUT = {("uart", "read"), ("uart", "send")}
 
 
@@ -157,8 +157,8 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029\u200b-\u200
 _REPR = re.compile(r"""\{'|\['|': |\bTrue\b|\bFalse\b|\bNone\b""")
 
 
-def test_the_walk_covers_all_46_leaves():
-    assert len(_leaves()) == 46                    # 45 and `probe release`
+def test_the_walk_covers_all_47_leaves():
+    assert len(_leaves()) == 47                    # 45, `probe release` and `probe shell`
     assert len(_FIELDS) > 40                       # the field harvest is not vacuous
 
 

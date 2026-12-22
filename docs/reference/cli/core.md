@@ -1,6 +1,6 @@
 ---
 title: "Core verbs: CLI reference"
-description: "Every option of the probe verbs every protocol shares: use, wizard, demo, info, release, scan, sniff, inject, replay."
+description: "Every option of the probe verbs every protocol shares: use, wizard, shell, demo, info, release, scan, sniff, inject, replay."
 search:
   boost: 4
 ---
@@ -45,6 +45,27 @@ probe wizard
 ```
 
 No options.
+
+## `probe shell`
+
+a prompt that keeps the lab between commands: connect once, then `read 0x0003` (needs a terminal)
+
+Each line is a command of this reference without `probe`. See
+[the shell for a lab](../../getting-started/demo.md#the-shell-for-a-lab).
+
+```text { .esp-synopsis .no-copy }
+probe shell [ADDRESS]
+```
+
+Example:
+
+```console
+$ probe shell
+```
+
+| Option | Argument | Default | Description |
+|---|---|---|---|
+| `ADDRESS` (positional), optional |  |  | the lab to connect to, as its page shows it (default: $ESP\_PROBE when it is set; `connect` changes it later) |
 
 ## `probe demo`
 

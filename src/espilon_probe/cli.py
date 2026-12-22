@@ -118,7 +118,7 @@ def _describe_subcommands(parser: argparse.ArgumentParser) -> None:
             for name, sub in a.choices.items():
                 if sub.description is None and helps.get(name):
                     sub.description = helps[name]
-                    if sub.prog.startswith("probe ") and name not in ("use", "wizard", "demo"):
+                    if sub.prog.startswith("probe ") and name not in ("use", "wizard", "demo", "shell"):
                         sub.epilog = ("--backend, --target and --baud go before the verb: probe "
                                       "--backend serial --target /dev/ttyUSB0 "
                                       f"{sub.prog[len('probe '):]} ...")
@@ -197,6 +197,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="delete the config file (nothing to do when there is none)")
 
     sub.add_parser("wizard", help="a guided menu (needs a terminal)")
+    sh = sub.add_parser("shell", help="a prompt that keeps the lab between commands: connect once, "
+                                      "then `read 0x0003` (needs a terminal)")
+    sh.add_argument("address", nargs="?", metavar="ADDRESS",
+                    help="the lab to connect to, as its page shows it (default: $ESP_PROBE when it is "
+                         "set; `connect` changes it later)")
 
     sub.add_parser("demo", help="a short tour against a toy target bundled with probe (no "
                                 "hardware, nothing to set up)")
@@ -2064,13 +2069,15 @@ def main(argv: list[str] | None = None) -> int:
     if guarded:
         sys.stdout = _PipeGuard(sys.stdout)
     try:
-        return _main_guarded(argv)
+        return _guarded(lambda: _main(argv))
     finally:
         if guarded and isinstance(sys.stdout, _PipeGuard):
             sys.stdout = sys.stdout._stream
 
 
-def _main_guarded(argv: list[str] | None) -> int:
+def _guarded(run) -> int:
+    """Run `run()` and turn every failure into the SystemExit `main` documents. `probe shell` runs
+    each of its lines through it too, so a line fails with the words the command line uses."""
     try:
         with warnings.catch_warnings():
             # A probe warning raised by the library (a CAN capture in the wrong byte order) is one
@@ -2086,7 +2093,7 @@ def _main_guarded(argv: list[str] | None) -> int:
                 else:
                     default_show(message, category, filename, lineno, file, line)
             warnings.showwarning = show
-            rc = _main(argv)
+            rc = run()
         sys.stdout.flush()
         return rc
     except SystemExit as done:
@@ -2183,7 +2190,7 @@ def _main(argv: list[str] | None) -> int:
     _refuse_non_utf8(args, parser)
     cfg = config.load()
 
-    if args.verb in (None, "demo", "use", "wizard"):
+    if args.verb in (None, "demo", "use", "wizard", "shell"):
         given = [flag for flag, dest in _GLOBALS if getattr(args, dest) is not None]
         if given:
             where = f"`probe {args.verb}`" if args.verb else "probe without a verb"
@@ -2216,6 +2223,22 @@ def _main(argv: list[str] | None) -> int:
         from . import wizard
         return wizard.run(cfg)
 
+    if args.verb == "shell":
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise SystemExit("probe: shell needs an interactive terminal (stdin/stdout are not a "
+                             "tty); in a script, run the commands themselves")
+        from . import shell
+        return shell.run(cfg, args.address)
+
+    return _run(args, cfg)
+
+
+def _run(args, cfg: dict, on_open=None) -> int:
+    """Run one parsed command against its target: resolve, check, open, dispatch, close.
+
+    `on_open(backend)`, when given, is called once the target answered and before anything is sent
+    to it; a ProbeError it raises ends the command there (`probe shell` checks that the lab is
+    still the one it connected to)."""
     if args.target is not None and not args.target.strip():
         # An empty (or blank) --target used to fall through to $ESP_PROBE_TARGET, the config, or the default
         # device (/dev/ttyUSB0 for serial): a command aimed at nothing must not reach something.
@@ -2266,6 +2289,8 @@ def _main(argv: list[str] | None) -> int:
             hint = " (is the lab started, and is the port the one its panel shows?)"
         raise _fail(f"cannot connect: {e}{hint}")
     try:
+        if on_open is not None:
+            on_open(backend)
         proto = backend.capabilities().protocol
         if args._baud_flag and proto != "uart":
             raise UsageError(f"--baud sets a UART line rate: it does not apply to protocol "

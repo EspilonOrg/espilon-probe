@@ -4,6 +4,12 @@ All notable changes to probe. This project adheres to Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `probe shell`: a prompt that keeps the lab between commands. Paste the `ESP_PROBE` line of the lab
+  page, then type `read 0x0003` or `send led on`. It runs the same commands as the command line, says
+  when the lab has stopped, and sends nothing when another kind of lab answers at the old address.
+
 ### Fixed
 
 - `probe uart read` through a `probe-bridge` ended early more often than it has to, exit status 0
