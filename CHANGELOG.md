@@ -12,10 +12,11 @@ All notable changes to probe. This project adheres to Semantic Versioning.
   before, and a client that only reads acknowledges late (100 to 200 ms on macOS, up to 200 ms on
   Windows or across a network), longer than the read's 0.1 s idle gap. A bridge stopped, killed
   or cut off during such a read was then not reported as a cut. Seen on macOS. The bridge and the
-  client now send with `TCP_NODELAY`, and the wire protocol (section 6.3) says a stream server
-  should. This narrows the problem, it does not close it: a read still ends at any pause longer
-  than the idle gap, and a stall on the path (a retransmit, a busy hop, a relay that keeps Nagle
-  on) still ends it with exit 0, as section 6.3 says under what the client cannot see.
+  client now send with `TCP_NODELAY` once a connection is a raw stream (the framed requests
+  keep Nagle), and the wire protocol (section 6.3) says a stream server should. This narrows the
+  problem, it does not close it: a read still ends at any pause longer than the idle gap, and a
+  stall on the path (a retransmit, a busy hop, a relay that keeps Nagle on) still ends it with
+  exit 0, as section 6.3 says under what the client cannot see.
 - A bridge that lost its device lock between two sessions left at the end of its half-second wait
   for a connection on macOS, where a listening socket cannot be shut down, instead of at once as
   on Linux. Its wait now has a wake-up of its own. The wait is a selector, so a listener at a
