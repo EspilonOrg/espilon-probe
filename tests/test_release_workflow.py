@@ -44,7 +44,31 @@ def test_actions_are_pinned_and_runners_fixed():
             for listed in re.findall(r"^\s+os: \[([^\]]*)\]", text, re.M):
                 runners.update(v.strip() for v in listed.split(","))
             assert "${{ matrix.os }}" in text, wf.name
-        assert runners <= FIXED_RUNNERS and "ubuntu-24.04" in runners, (wf.name, runners)
+        assert runners and runners <= FIXED_RUNNERS, (wf.name, runners)
+        if wf.name != "ci-macos.yml":           # the one workflow that is macOS by its purpose
+            assert "ubuntu-24.04" in runners, (wf.name, runners)
+
+
+def _steps(text: str) -> list[str]:
+    """The `test` job's steps, comment lines left out."""
+    steps = _jobs(text)["test"].split("\n    steps:\n", 1)[1]
+    return [line for line in steps.splitlines() if line.strip() and
+            not line.strip().startswith("#")]
+
+
+def test_ci_macos_runs_the_steps_of_ci_and_gates_nothing():
+    """macOS, not validated for 1.0.0, runs in its own workflow so that ci.yml's result, the one
+    the release guard reads, depends on the gating jobs only. It runs the very steps of ci.yml's
+    `test` job, and the guard never reads it."""
+    ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    macos = (WORKFLOWS / "ci-macos.yml").read_text(encoding="utf-8")
+    assert _steps(macos) == _steps(ci)
+    gating = [os for listed in re.findall(r"^\s+os: \[([^\]]*)\]", ci, re.M)
+              for os in listed.replace(" ", "").split(",")]
+    assert gating == ["ubuntu-24.04", "windows-2025"], gating
+    assert re.findall(r"runs-on: (\S+)", macos) == ["${{"]
+    assert re.findall(r"^\s+os: \[([^\]]*)\]", macos, re.M) == ["macos-15"]
+    assert "actions/workflows/ci.yml/runs" in RELEASE and "ci-macos" not in RELEASE
 
 
 def test_every_job_that_can_publish_waits_for_a_human_and_checks_the_bytes_first():

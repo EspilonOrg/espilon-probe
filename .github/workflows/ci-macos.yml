@@ -1,0 +1,68 @@
+name: ci-macos (not validated for 1.0.0)
+
+# The `test` job of ci.yml, on macOS. macOS is not validated for 1.0.0 (docs/roadmap.md, the
+# install page's platform table): this workflow runs the whole suite there and shows every
+# failure, and gates nothing. The release guard (release.yml) reads ci.yml only, so this
+# workflow's result never holds or lets through a release. Making macOS gate is tracked for 1.0.1.
+#
+# Its own workflow, not a non-gating entry of ci.yml's matrix: a job-level continue-on-error
+# did not keep the ci.yml run green (run 50931869249), since a job no macOS runner ever acquired
+# ends "cancelled" and fails the run. Every one of those was the runners' capacity ("The job was
+# not acquired by Runner of type hosted even after multiple attempts"), never the tests.
+#
+# Actions are pinned to a full commit sha (the tag it was read from is in the comment), as in
+# ci.yml.
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # The same steps as ci.yml's `test` job: keep the two in step. On macOS every test that names
+    # a facility the host lacks (SocketCAN, /proc, a second loopback address) skips with it.
+    name: test (${{ matrix.os }}, python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]     # a fixed image, not a moving label
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install pytest, pinned by hash
+        run: python -m pip install --require-hashes -r .github/test-requirements.txt
+      # faulthandler_timeout prints the stack of every thread of a test still running after
+      # 300 s; the step's own timeout, under the job's, ends a hang as a failed step.
+      - name: Tests
+        timeout-minutes: 30
+        env:
+          PYTHONPATH: src
+        run: python -m pytest tests/ -q -rs -o faulthandler_timeout=300
+      - name: Install the build chain, pinned by hash
+        run: python -m pip install --require-hashes -r .github/release-requirements.txt
+      - name: Build the wheel and the sdist
+        run: |
+          rm -rf dist build src/espilon_probe.egg-info
+          python -m build --no-isolation
+          python -m twine check --strict dist/*
+      - name: The installed wheel (probe --version, demo, info over tcp://, stdlib only)
+        run: python scripts/smoke_wheel.py
+      - name: A player's session with the installed wheel (every verb over tcp://, pcap, refusals)
+        run: python .github/smoke_session.py
