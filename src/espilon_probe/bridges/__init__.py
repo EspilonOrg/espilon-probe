@@ -183,7 +183,13 @@ def serve(medium: Medium, host: str = "127.0.0.1", port: int = 0, *, allow_remot
     server after that many seconds without a connection; None, the default, serves forever.
 
     From the main thread, SIGTERM (systemd, `docker stop`, `kill`) becomes a normal exit so
-    `close()` runs; the previous handler is restored on return."""
+    `close()` runs; the previous handler is restored on return.
+
+    A listener that can no longer accept raises: a failed wait for a connection, or an
+    `accept()` error that is not the one connection's (EMFILE, ENFILE), is raised as that OSError,
+    after `close()`. A connection reset while it waited is skipped. In a process that holds more
+    than 1023 descriptors, the stream pump, the console and the serial medium still wait with
+    select(), which takes descriptors below 1024 only (planned for 1.0.2)."""
     shape = getattr(medium, "shape", None)
     if not isinstance(shape, str) or shape not in _SHAPE_METHODS:
         raise TypeError(f"medium.shape must be one of: {', '.join(wire.SHAPES)}")

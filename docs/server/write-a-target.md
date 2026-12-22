@@ -218,6 +218,16 @@ that shape needs, and raises `TypeError` naming what is missing. SIGTERM (system
 ends it cleanly: your `close()` runs. The server handles one connection at a time, so no two
 methods of your medium run at once.
 
+A listener that can no longer accept is an error, not a stop: when its wait for a connection
+fails, or `accept()` fails for a reason that is not the one connection's (out of descriptors,
+`EMFILE` or `ENFILE`), `serve` raises that `OSError` after your `close()` has run. A connection
+reset while it waited is skipped, and the server goes on.
+
+In a process that already holds more than 1023 file descriptors, the server accepts and answers
+the handshake, but a stream session (the pump), the console and the serial medium still wait with
+`select()`, which takes descriptors below 1024 only: a session there ends at once. They move to the
+same wait as the listener in 1.0.2.
+
 ## What each verb sends
 
 The `op` verbs (`gatt.read`, `spi.read`, `jtag.halt`, ...), their arguments and the result object

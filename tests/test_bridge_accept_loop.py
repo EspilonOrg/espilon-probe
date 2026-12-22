@@ -277,3 +277,20 @@ def test_probe_bridge_says_a_failed_accept_loop_and_exits_1(monkeypatch, capsys)
     err = capsys.readouterr().err
     assert ("probe-bridge: stopped accepting connections: [Errno %d] %s; exiting with status 1"
             % (errno.EMFILE, os.strerror(errno.EMFILE))) in err, err
+
+
+def test_serve_raises_a_failed_accept_loop_after_the_mediums_close(monkeypatch):
+    """What docs/server/write-a-target.md says of `serve()`: the OSError, and close() first."""
+    from espilon_probe.bridges import serve
+
+    def no_more_fds(self, idle_timeout=None, liveness=None):
+        raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+    monkeypatch.setattr(BridgeServer, "serve_forever", no_more_fds)
+    closed = []
+
+    class Closing(_Medium):
+        def close(self):
+            closed.append(True)
+    with pytest.raises(OSError) as e:
+        serve(Closing(), on_ready=lambda port: None)
+    assert e.value.errno == errno.EMFILE and closed == [True]
