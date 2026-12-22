@@ -383,26 +383,60 @@ def test_interrupt_ends_the_session_in_progress_and_the_loop():
 
 # --- pinned in absolute terms, and the clean-up order (the rc3 review's surviving mutants) -------
 
-def test_a_removed_lock_is_put_back_within_a_third_of_a_second_every_time(pty_line, lock_dir):
-    """The docs say the lock is checked four times a second. An absolute bound, not one derived
-    from KEEP_INTERVAL: a check every 2 s would stretch every bound computed from the constant."""
+def test_a_removed_lock_is_put_back_by_the_next_check_four_times_a_second(pty_line, lock_dir):
+    """The docs say the lock is checked four times a second, and a removed lock is put back at the
+    next check. Two claims, pinned apart, in absolute terms (not derived from KEEP_INTERVAL: a
+    check every 2 s would stretch every bound computed from the constant).
+
+    The test used to bound the wait for each of five removals at 0.35 s. That bound held a check
+    interval of 0.25 s plus 0.1 s for everything else, and on a loaded VM one Event.wait(0.25)
+    sleeps longer than that: 0.44 s, in 3 of the 8 jobs of two ci-macos runs. One late wake-up is
+    the host scheduler's, not the keeper's cadence, so it is not what a bound may fail on.
+
+    - Put back by the next check: every removal is repaired, and every check leaves the lock in
+      place (but for a removal made while it ran), so the first check after a removal is the one
+      that puts it back. No timing in it.
+    - Four times a second: the MEDIAN interval between two checks, over about 3 s, under 0.35 s.
+      A late wake-up moves one interval, not the median; a keeper on a 0.5 s cadence (or 2 s)
+      moves every one, and fails.
+    - A ceiling: no removal waits more than 1.5 s, six checks. A wedged keeper fails it."""
     assert bridge_cli.KEEP_INTERVAL <= 0.25
     path, _, _ = pty_line
     fd = bridge_cli._hold_device_lock("serial", path, lock_dir)
     keeper = bridge_cli._Rendezvous(path, None, fd, lock_dir)
-    keeper.watch(lambda: None)
     lock = bridge_cli._device_lock_path(path, lock_dir)
-    worst = 0.0
+    checks = []                     # (start, end, the lock is there after the check)
+    removed = []                    # when the test removed it
+    real_ok = keeper.ok
+
+    def recording_ok():
+        t = time.monotonic()
+        kept = real_ok()
+        checks.append((t, os.path.exists(lock), time.monotonic()))
+        return kept
+    keeper.ok = recording_ok
+    keeper.watch(lambda: None)
+    waits = []
     try:
-        for delay in (0.02, 0.09, 0.16, 0.23, 0.05):
+        t_end = time.monotonic() + 3.0
+        for delay in (0.02, 0.09, 0.16, 0.23, 0.05, 0.13, 0.2):
             time.sleep(delay)
+            removed.append(time.monotonic())
             os.unlink(lock)
             t0 = time.monotonic()
             assert _wait(lambda: os.path.exists(lock), timeout=3.0)
-            worst = max(worst, time.monotonic() - t0)
-        assert worst < 0.35, worst
+            waits.append(time.monotonic() - t0)
+        while time.monotonic() < t_end:
+            time.sleep(0.05)
     finally:
         keeper.close()
+    # Every check leaves the lock in place, unless the test removed it while the check ran.
+    for start, there, end in checks:
+        assert there or any(start <= r <= end for r in removed), (start, end, removed)
+    gaps = sorted(b[0] - a[0] for a, b in zip(checks, checks[1:]))
+    assert len(gaps) >= 6, gaps
+    assert gaps[len(gaps) // 2] < 0.35, gaps                       # the cadence
+    assert max(waits) < 1.5, waits                                 # the ceiling
 
 
 def test_stop_waits_for_the_check_in_progress(lock_dir, monkeypatch):
