@@ -226,6 +226,22 @@ def test_the_device_is_closed_when_its_rate_is_refused(line, monkeypatch):
 
 # --- a driver that rounds the rate: accepted within 3 %, shown as line_baud, refused beyond ----------
 
+# Linux's B constants (asm-generic/termbits.h). A medium made to run as on Linux takes its B
+# constant from the host's termios module, and on macOS and the BSDs a B constant is the rate
+# itself: B115200 == 115200, which overflows c_cflag once shifted by IBSHIFT (struct.error, the
+# 1.0.0 ci-macos run). The termios2 path is Linux's, so these tests give it Linux's numbers.
+_LINUX_B = {"B9600": 0o15, "B57600": 0o10001, "B115200": 0o10002}
+
+
+def _as_linux_x86(m, monkeypatch):
+    """The medium as on Linux x86 (termios2 and Linux's B constants), whatever the host; call it
+    after open(), which ran on the host's real termios."""
+    m._platform, m._machine = "linux", "x86_64"
+    for name, value in _LINUX_B.items():
+        monkeypatch.setattr(termios, name, value)
+    return m
+
+
 def _rounding_driver(runs, receives=None):
     """A termios2 ioctl stand-in whose driver runs `runs[asked]` for an asked rate (a CP2102 runs
     74880 as 76800, 2.6 % off) and reports it in c_ispeed and c_ospeed, as the kernel does;
@@ -248,12 +264,12 @@ def _rounding_driver(runs, receives=None):
 
 
 @needs_pty
-def test_a_rate_the_driver_rounds_within_3_percent_is_accepted_and_shown(line):
+def test_a_rate_the_driver_rounds_within_3_percent_is_accepted_and_shown(line, monkeypatch):
     path, _ = line
     m = SerialMedium(path, baud=115200)
     m.open()
     try:
-        m._platform, m._machine = "linux", "x86_64"
+        _as_linux_x86(m, monkeypatch)
         m._ioctl = _rounding_driver({74880: 76800})
         m.apply_config({"baud": 74880})
         meta = m.caps()["meta"]
@@ -266,12 +282,12 @@ def test_a_rate_the_driver_rounds_within_3_percent_is_accepted_and_shown(line):
 
 @needs_pty
 @pytest.mark.parametrize("runs", [115200, 72000, 77700])
-def test_a_rate_the_driver_rounds_beyond_3_percent_is_refused(line, runs):
+def test_a_rate_the_driver_rounds_beyond_3_percent_is_refused(line, runs, monkeypatch):
     path, _ = line
     m = SerialMedium(path, baud=115200)
     m.open()
     try:
-        m._platform, m._machine = "linux", "x86_64"
+        _as_linux_x86(m, monkeypatch)
         m._ioctl = _rounding_driver({74880: runs})
         with pytest.raises(RuntimeError, match=f"refuses 74880 baud: the line runs at {runs} "
                                                r"baud, .* % off \(more than 3 %\)"):
@@ -320,7 +336,7 @@ def test_a_host_without_termios2_reads_a_b_constant_back(line, monkeypatch):
 
 
 @needs_pty
-def test_probe_info_shows_the_rate_the_line_really_runs(line, capsys):
+def test_probe_info_shows_the_rate_the_line_really_runs(line, capsys, monkeypatch):
     import threading
 
     from espilon_probe import cli
@@ -329,7 +345,7 @@ def test_probe_info_shows_the_rate_the_line_really_runs(line, capsys):
     path, _ = line
     m = SerialMedium(path, baud=115200)
     m.open()
-    m._platform, m._machine, m._ioctl = "linux", "x86_64", _rounding_driver({74880: 76800})
+    _as_linux_x86(m, monkeypatch)._ioctl = _rounding_driver({74880: 76800})
     server = BridgeServer(m, host="127.0.0.1", port=0)
     port = server.bind()
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -348,14 +364,14 @@ def test_probe_info_shows_the_rate_the_line_really_runs(line, capsys):
 
 
 @needs_pty
-def test_an_input_rate_beyond_3_percent_is_refused_too(line):
+def test_an_input_rate_beyond_3_percent_is_refused_too(line, monkeypatch):
     """A driver that sends at the rate asked but receives at another one: the device's replies
     would be garbage, so the rate is refused on the input side as well."""
     path, _ = line
     m = SerialMedium(path, baud=115200)
     m.open()
     try:
-        m._platform, m._machine = "linux", "x86_64"
+        _as_linux_x86(m, monkeypatch)
         m._ioctl = _rounding_driver({}, receives={74880: 115200})
         with pytest.raises(RuntimeError, match="refuses 74880 baud: the line runs at 115200 baud"):
             m.apply_config({"baud": 74880})
@@ -367,14 +383,15 @@ def test_an_input_rate_beyond_3_percent_is_refused_too(line):
 
 @needs_pty
 @pytest.mark.parametrize("runs", [72000, 77700])
-def test_a_rate_refused_after_rounding_leaves_the_previous_rate_on_the_line(line, runs):
+def test_a_rate_refused_after_rounding_leaves_the_previous_rate_on_the_line(line, runs,
+                                                                            monkeypatch):
     """The driver ran 74880 as `runs`, too far off: refused, and the line runs 115200 again, the
     rate the caps report. Before the fix it was left at `runs` while the caps said 115200."""
     path, _ = line
     m = SerialMedium(path, baud=115200)
     m.open()
     try:
-        m._platform, m._machine = "linux", "x86_64"
+        _as_linux_x86(m, monkeypatch)
         driver = m._ioctl = _rounding_driver({74880: runs})
         with pytest.raises(RuntimeError, match=f"the line runs at {runs} baud"):
             m.apply_config({"baud": 74880})
@@ -411,14 +428,14 @@ def test_a_rate_refused_off_termios2_leaves_the_previous_rate_on_the_line(line, 
 
 
 @needs_pty
-def test_a_line_that_cannot_be_put_back_has_no_rate_until_a_client_sets_one(line):
+def test_a_line_that_cannot_be_put_back_has_no_rate_until_a_client_sets_one(line, monkeypatch):
     """Even the old settings are refused: the error says the rate is unknown, the caps no longer
     claim one, and the next HELLO (asking none) sets the operator's rate before serving."""
     path, _ = line
     m = SerialMedium(path, baud=115200)
     m.open()
     try:
-        m._platform, m._machine = "linux", "x86_64"
+        _as_linux_x86(m, monkeypatch)
         driver = _rounding_driver({74880: 72000})
         calls = []
 
@@ -442,14 +459,15 @@ def test_a_line_that_cannot_be_put_back_has_no_rate_until_a_client_sets_one(line
 
 
 @needs_pty
-def test_a_restore_the_line_reads_back_differently_makes_the_rate_unknown_termios2(line):
+def test_a_restore_the_line_reads_back_differently_makes_the_rate_unknown_termios2(line,
+                                                                                  monkeypatch):
     """The old settings were written back without an error, but the driver runs them at another
     rate: the line's rate is not the one the caps would report, so it is unknown."""
     path, _ = line
     m = SerialMedium(path, baud=115200)
     m.open()
     try:
-        m._platform, m._machine = "linux", "x86_64"
+        _as_linux_x86(m, monkeypatch)
         m._ioctl = _rounding_driver({74880: 72000, 115200: 110000})
         with pytest.raises(RuntimeError, match=r"could not be put back \(the line reads back "
                                                r"another rate\)"):
