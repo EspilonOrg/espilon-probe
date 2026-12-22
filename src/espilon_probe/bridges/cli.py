@@ -668,6 +668,8 @@ def _serve(args, medium, host: str, port: int, keeper: _Rendezvous | None = None
     if keeper is not None:
         keeper.port, keeper.token = bound, token
 
+    failed = False
+
     def liveness() -> bool:
         if keeper is not None and keeper.lost.is_set():
             return False
@@ -685,7 +687,14 @@ def _serve(args, medium, host: str, port: int, keeper: _Rendezvous | None = None
             with deferred():
                 keeper.watch(server.interrupt)
         print(f"{READY_PREFIX} {bound}", flush=True)
-        server.serve_forever(idle_timeout=idle_timeout, liveness=liveness)
+        try:
+            server.serve_forever(idle_timeout=idle_timeout, liveness=liveness)
+        except OSError as e:
+            # The listener cannot wait or accept any more (out of descriptors, the network stack
+            # gone): said, and an error status, never taken for an idle retirement.
+            _say(f"probe-bridge: stopped accepting connections: {safe_text(str(e), limit=160)}; "
+                 "exiting with status 1")
+            failed = True
         gone = _medium_gone(medium_alive, keeper)
         if gone:
             # Said before the clean-up, which can wait on the line: the journal shows it at once.
@@ -701,7 +710,7 @@ def _serve(args, medium, host: str, port: int, keeper: _Rendezvous | None = None
         finally:
             _clean_up(server, medium, keeper, args.announce,
                       previous if restore_signals else dict.fromkeys(previous, signal.SIG_IGN))
-    return MEDIUM_GONE if gone else 0
+    return 1 if failed else MEDIUM_GONE if gone else 0
 
 
 def _medium_gone(medium_alive, keeper) -> bool:

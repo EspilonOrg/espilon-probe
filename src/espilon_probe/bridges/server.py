@@ -26,7 +26,9 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import math
+import errno
 import select
+import selectors
 import socket
 import time
 
@@ -244,6 +246,26 @@ def _bind_option() -> int:
     return socket.SO_REUSEADDR if exclusive is None else exclusive
 
 
+# accept() errors that belong to the one connection, not to the listener: the peer reset it
+# while it waited in the backlog (ECONNABORTED, and EPROTO on some systems). Anything else
+# (EMFILE, ENFILE, ENOBUFS, EBADF) is raised: a listener that cannot accept is not a stop.
+_ACCEPT_TRANSIENT = frozenset(getattr(errno, n) for n in ("ECONNABORTED", "EPROTO")
+                              if hasattr(errno, n))
+
+
+def _drain(sock: socket.socket) -> bool:
+    """Read what a non-blocking wake socket holds, so the wait does not find it ready again.
+    False when its other end is closed: it would then read as ready for ever."""
+    while True:
+        try:
+            if not sock.recv(4096):
+                return False
+        except BlockingIOError:
+            return True                     # empty now
+        except OSError:
+            return False
+
+
 def _send_at_once(conn: socket.socket) -> None:
     """Turn Nagle off on a served connection (TCP_NODELAY): every send goes out when it is made.
 
@@ -360,21 +382,27 @@ class BridgeServer:
         # never waits the full default control budget on a dead peer first (never lengthen it).
         if idle_timeout is not None:
             self._control_timeout = min(self._control_timeout, idle_timeout)
-        # settimeout lets the accept loop wake periodically to check idle-timeout / liveness; a
-        # concurrent close() (which clears self._srv and shuts the socket) makes accept raise
-        # OSError, ending the loop cleanly rather than tripping an AttributeError on None.
+        # settimeout bounds an accept() that the wait below found ready but whose connection went
+        # before it was taken: the loop comes back to its checks instead of blocking there.
         srv.settimeout(0.5)
-        # interrupt() wakes the wait through this pair. Its shutdown() of the listening socket
-        # wakes an accept on Linux; macOS refuses it (ENOTCONN: a listener is not connected) and
-        # the wait slept on to its end, and no other host is relied on to do as Linux does. A
-        # host that gives no pair waits on the timeout alone, as before.
+        # interrupt() and close() wake the wait through this pair. A shutdown() of the listening
+        # socket wakes an accept on Linux; macOS refuses it (ENOTCONN: a listener is not
+        # connected) and the wait slept on to its end, and no other host is relied on to do as
+        # Linux does. The pair only shortens the wait: `_stopping` and the closed listener decide,
+        # so a byte from anywhere else (Windows emulates the pair over loopback TCP) is drained
+        # and changes nothing. A host that gives no pair waits on the timeout alone.
+        wake = waker = None
         try:
-            wake, waker = socket.socketpair()
-            waker.setblocking(False)
-        except OSError:
-            wake = waker = None
-        self._waker = waker
-        try:
+            try:
+                wake, waker = socket.socketpair()
+                wake.setblocking(False)
+                waker.setblocking(False)
+            except OSError:
+                for end in (wake, waker):
+                    if end is not None:
+                        end.close()
+                wake = waker = None
+            self._waker = waker
             self._accept_loop(srv, wake, idle_timeout, liveness)
         finally:
             self._waker = None
@@ -383,24 +411,52 @@ class BridgeServer:
                     end.close()
 
     def _accept_loop(self, srv, wake, idle_timeout: float | None, liveness) -> None:
+        """Wait for a connection and serve it, until interrupt(), close(), the medium's death or
+        the idle timeout. The wait is a selector (epoll, kqueue or poll where the host has one),
+        never select(): select() refuses a descriptor at or above FD_SETSIZE (1024), which a
+        process that embeds the server can well hold, and the loop must not end on it. Only a
+        listener that is closed or stopped ends the loop; any other error of the wait or of
+        accept() is raised, never taken for a stop."""
+        with selectors.DefaultSelector() as sel:
+            sel.register(srv, selectors.EVENT_READ)
+            if wake is not None:
+                sel.register(wake, selectors.EVENT_READ)
+            self._serve_until_stopped(srv, wake, sel, idle_timeout, liveness)
+
+    def _closed(self, srv) -> bool:
+        """Whether the loop was asked to end: interrupt(), or close() (the listener's fd is gone)."""
+        return self._stopping or srv.fileno() == -1
+
+    def _serve_until_stopped(self, srv, wake, sel, idle_timeout: float | None, liveness) -> None:
         last_active = time.monotonic()
         while True:
-            if self._stopping:
-                return                          # interrupt(): stop now
+            if self._closed(srv):
+                return                          # interrupt() or close(): stop now
             if liveness is not None and not _alive(liveness):
                 return                          # the medium died: nothing left to serve
             if idle_timeout is not None and (time.monotonic() - last_active) > idle_timeout:
                 return                          # idle long enough: retire the daemon
             try:
-                if wake is not None:
-                    ready, _, _ = select.select([srv, wake], [], [], 0.5)
-                    if srv not in ready:
-                        continue                # the wait is over, or interrupt(): the checks
+                ready = {key.fileobj for key, _ in sel.select(0.5)}
+            except (OSError, ValueError):
+                if self._closed(srv):
+                    return
+                raise
+            if wake is not None and wake in ready and not _drain(wake):
+                sel.unregister(wake)            # its other end is gone: the timeout alone, now
+                wake = None
+            if srv not in ready:
+                continue
+            try:
                 conn, _ = srv.accept()
             except socket.timeout:
-                continue
-            except (OSError, ValueError):
-                return                          # close(): the listening socket is gone
+                continue                        # the connection went before it was taken
+            except OSError as e:
+                if self._closed(srv):
+                    return                      # Linux: the shut-down listener refuses accept()
+                if e.errno in _ACCEPT_TRANSIENT:
+                    continue                    # that one connection failed, not the listener
+                raise
             self._conn = conn
             if self._stopping:                  # interrupt() came after the accept: never served
                 self._conn = None
@@ -459,6 +515,12 @@ class BridgeServer:
             except OSError:
                 pass
             self._srv = None
+        waker = self._waker
+        if waker is not None:
+            try:
+                waker.send(b"\0")                   # a loop still waiting sees the closed fd now
+            except OSError:
+                pass
 
     def _scan_args(self, msg: dict) -> dict:
         """Parse the OPTIONAL listen window / device-count early-stop off a SCAN message into the
