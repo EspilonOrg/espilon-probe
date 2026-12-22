@@ -155,6 +155,77 @@ def test_the_relay_itself_dropping_after_the_first_byte_is_a_cut(board):
     assert took < 3, took
 
 
+@pytest.mark.parametrize("how", ["sigterm", "sigkill"])
+def test_a_bridge_that_goes_away_through_a_relay_that_holds_small_writes_back(board, how):
+    """The realistic relay, Nagle on (socat, many proxies): the same cut, kept covered. Such a
+    relay can hold the bridge's small writes until the client's late acknowledgement and so make
+    a pause longer than the idle gap (on macOS, 100 to 200 ms): the read then ends there, exit 0,
+    what came so far printed and nothing more. That is the documented limit (wire-protocol.md
+    section 6.3, what remains), so it is an expected failure, and only when it happens: a read
+    that does see the cut must report it exactly as through any other relay."""
+    path, _ = board
+    bridge, port = _bridge(path)
+    relay = Relay(port, nodelay=False)
+    reader = None
+    try:
+        reader, got = _reader(relay.port)
+        time.sleep(0.2)
+        t0 = time.monotonic()
+        bridge.send_signal({"sigterm": signal.SIGTERM, "sigkill": signal.SIGKILL}[how])
+        rc, out, err, took = _finish(reader, got, t0)
+    finally:
+        _stop(reader, bridge)
+        relay.drop()
+    assert out.startswith(b"line "), out[:80]
+    if rc == 0 and err == "":
+        pytest.xfail("the relay's own pause ended the read before the cut (wire-protocol 6.3)")
+    assert rc == 1, (how, rc, err)
+    assert err.startswith(CUT) and err.count("\n") == 1, err
+    assert took < 3, took
+
+
+@pytest.mark.xfail(strict=True, reason="a pause longer than the idle gap ends a read, exit 0, "
+                                       "whatever the bridge does: wire-protocol.md section 6.3")
+def test_a_stall_on_the_path_longer_than_the_idle_gap_still_ends_the_read():
+    """Nagle off everywhere probe has a say, and one 150 ms stall mid-stream (a retransmit, a
+    Wi-Fi hiccup): the read ends at it, with exit 0, and the bridge killed afterwards is heard by
+    nobody. The assertions say what should happen; strict, so a client that one day tells a stall
+    from the end fails here until the mark is removed."""
+    master, slave = os.openpty()
+    stop = threading.Event()
+
+    def talk():
+        i = 0
+        while not stop.is_set():
+            try:
+                os.write(master, b"line %d\r\n" % i)
+            except OSError:
+                return
+            i += 1
+            time.sleep(0.02)
+    talker = threading.Thread(target=talk, daemon=True)
+    talker.start()
+    bridge = reader = relay = None
+    try:
+        bridge, port = _bridge(os.ttyname(slave))
+        relay = Relay(port, stall=(0.2, 0.15))
+        reader, got = _reader(relay.port)
+        time.sleep(1.0)
+        t0 = time.monotonic()
+        bridge.send_signal(signal.SIGKILL)
+        rc, out, err, took = _finish(reader, got, t0)
+    finally:
+        _stop(reader, bridge)
+        if relay is not None:
+            relay.drop()
+        stop.set()
+        talker.join(2)
+        os.close(master)
+        os.close(slave)
+    assert rc == 1, (rc, err)
+    assert err.startswith(CUT), err
+
+
 def test_the_relay_carries_a_read_nobody_cuts_unchanged(board):
     """The control: through the same relay, a read that nothing cuts ends on its own, exit 0."""
     path, _ = board
