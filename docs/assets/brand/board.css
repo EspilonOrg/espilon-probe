@@ -941,6 +941,11 @@ body { background: var(--board); }
 :focus-visible { outline: 2px solid var(--cu); outline-offset: 2px; }
 
 /* ─── Home: a lead sentence, then what probe does, one cell per use ─── */
+/* the banner under the title: the whole text column, scaled down with it on a phone, never
+   stretched (its width/height attributes give the box its ratio before the bytes arrive). Its dark
+   ground is a shade off the board and stays dark on paper, so it keeps the 1px rule of every PNG
+   above: a plate on the page, like the terminal recordings, not a box with a stray edge. */
+.md-typeset img.esp-banner { width: 100%; height: auto; }
 .md-typeset .esp-lead { font-size: .95rem; line-height: 1.55; color: var(--silk); max-width: 46rem; }
 .md-typeset .esp-cases {
   display: grid;

@@ -7,6 +7,8 @@ search:
 
 # probe, la ligne de commande de la couche physique
 
+![Bannière d'Espilon probe : le sigma en pixels d'Espilon, puis « ESPILON / probe, physical-layer CLI, probe.espilon.net »](assets/brand/probe-banner.png){ .esp-banner width="1188" height="336" loading="eager" }
+
 !!! note "Langue"
     Trois pages existent en français : cet accueil, [l'installation](getting-started/install.md)
     et [votre première cible](getting-started/first-target.md). Toutes les autres pages de la

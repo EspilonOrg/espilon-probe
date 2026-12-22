@@ -7,6 +7,8 @@ search:
 
 # probe, the physical-layer CLI
 
+![Espilon probe banner: the pixel sigma mark of Espilon, then "ESPILON / probe, physical-layer CLI, probe.espilon.net"](assets/brand/probe-banner.png){ .esp-banner width="1188" height="336" loading="eager" }
+
 <p class="esp-lead">One command line to capture, inject, replay and read registers on radio and
 hardware buses: the same commands against an Espilon lab, a simulated device and, for UART and
 BLE, the real one, and CAN through SocketCAN (validated on vcan); every capture a standard pcap for
