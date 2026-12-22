@@ -2,6 +2,31 @@
 
 All notable changes to probe. This project adheres to Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- `probe uart read` through a `probe-bridge` could end early, exit status 0 with the rest of the
+  output unread, on a device that talks in small pieces: the bridge sent with Nagle's algorithm
+  on, so each piece waited for the client to acknowledge the one before, and a client that only
+  reads acknowledges late (100 to 200 ms on macOS, up to 200 ms on Windows or across a network),
+  longer than the read's 0.1 s idle gap. A bridge stopped, killed or cut off during such a read
+  was then not reported as a cut. Seen on macOS. The bridge now sends with `TCP_NODELAY`, and the
+  wire protocol (section 6.3) says a stream server should.
+- A bridge that lost its device lock between two sessions left at the end of its half-second wait
+  for a connection on macOS, where a listening socket cannot be shut down, instead of at once as
+  on Linux. Its wait now has a wake-up of its own.
+- The release workflow's wheel check failed on the 1.0.0 tag: `scripts/smoke_wheel.py --dist dist`
+  installed the wheel from its scratch directory, where the relative path names nothing.
+  `--dist` and `--same-as` are now taken against the directory the script is called from.
+
+### Tests
+
+- macOS: a restored terminal is compared without PENDIN, the bit a BSD tty sets on its own when it
+  goes back to canonical mode; the tests that make the serial medium run as on Linux give it
+  Linux's B constants on every host; the suite's mock stream bridge and its ssh-like relay send
+  with Nagle off, as the bridge does.
+
 ## [1.0.0] - 2026-12-21
 
 First stable release of probe: `pip install espilon-probe`. It is 1.0.0rc8 with the version
