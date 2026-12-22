@@ -402,6 +402,12 @@ no length prefix and no JSON, until either side closes. The upgrade is one-way.
 A server that cannot upgrade answers `error`, and the client reports
 `stream upgrade refused by bridge (no stream_ready)`.
 
+A server SHOULD send device output as it comes, with Nagle's algorithm off on the connection
+(`TCP_NODELAY`), as `probe-bridge` does. With it on, a small send waits for the client to
+acknowledge the one before, and a client that only reads acknowledges late (100 to 200 ms on
+macOS, up to 200 ms on Windows or across a network): output that comes in small pieces then
+reaches the client with pauses longer than the idle gap below, and the read ends at the first one.
+
 **How a stream ends.** The client ends a stream connection: it closes it once its read is over. A
 server SHOULD keep it open until then. It closes it first only to stop serving it (its medium gone,
 its device lock taken by another bridge, the server stopping), or because it declared that it ends
@@ -436,6 +442,8 @@ What remains, and what the client cannot see:
 - A connection that stays open while nothing reaches the client (a network path that drops packets
   without closing, a server frozen without dying) is a quiet line: the read ends at its timeout or
   idle gap with exit status 0. TCP gives no faster signal.
+- A relay that holds small writes back (Nagle on its own sockets) adds pauses no server can
+  remove: one longer than the idle gap ends the read there, with exit status 0.
 - On a server that declared `stream_end: "close"`, a cut after the first byte looks like the end of
   the stream: that is the price of the declaration, which is why `probe-bridge` does not make it.
 
