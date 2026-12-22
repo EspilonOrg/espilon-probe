@@ -1,9 +1,11 @@
 """A TCP relay in this process that behaves like `ssh -L`, socat or any L4 proxy, for tests.
 
-It terminates TCP on each side and copies bytes between the two connections. When one side ends,
-in order or with a reset, the relay ends the other side in order (shutdown for writing, a FIN):
-that is what such relays do, and why a reset never crosses one (the rc5 review, 2.3). `drop()` is
-the tunnel itself going away (ssh killed, the network path gone): every socket it holds is closed.
+It terminates TCP on each side and copies bytes between the two connections, each read sent on at
+once (Nagle off on both sides: a relay that holds small writes back adds pauses of its own, which
+no bridge can remove and which these tests are not about). When one side ends, in order or with
+a reset, the relay ends the other side in order (shutdown for writing, a FIN): that is what such
+relays do, and why a reset never crosses one (the rc5 review, 2.3). `drop()` is the tunnel itself
+going away (ssh killed, the network path gone): every socket it holds is closed.
 """
 
 from __future__ import annotations
@@ -36,6 +38,8 @@ class Relay:
             except OSError:
                 near.close()
                 continue
+            for s in (near, far):
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with self._lock:
                 if self._closed:
                     near.close()
