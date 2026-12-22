@@ -247,10 +247,14 @@ def _bind_option() -> int:
 
 
 # accept() errors that belong to the one connection, not to the listener: the peer reset it
-# while it waited in the backlog (ECONNABORTED, and EPROTO on some systems). Anything else
-# (EMFILE, ENFILE, ENOBUFS, EBADF) is raised: a listener that cannot accept is not a stop.
-_ACCEPT_TRANSIENT = frozenset(getattr(errno, n) for n in ("ECONNABORTED", "EPROTO")
-                              if hasattr(errno, n))
+# while it waited in the backlog (ECONNABORTED; ECONNRESET, Windows' WSAECONNRESET), or a network
+# error already pending on it, which Linux passes on through accept() and says to retry on
+# (accept(2): ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN, ENONET, EHOSTUNREACH, EOPNOTSUPP,
+# ENETUNREACH). A name the host's errno lacks is left out. Anything else (EMFILE, ENFILE,
+# ENOBUFS, EBADF) is raised: a listener that cannot accept is not a stop.
+_ACCEPT_TRANSIENT = frozenset(getattr(errno, n) for n in (
+    "ECONNABORTED", "ECONNRESET", "EPROTO", "ENETDOWN", "ENOPROTOOPT", "EHOSTDOWN", "ENONET",
+    "EHOSTUNREACH", "EOPNOTSUPP", "ENETUNREACH") if hasattr(errno, n))
 
 
 def _drain(sock: socket.socket) -> bool:
@@ -382,9 +386,18 @@ class BridgeServer:
         # never waits the full default control budget on a dead peer first (never lengthen it).
         if idle_timeout is not None:
             self._control_timeout = min(self._control_timeout, idle_timeout)
+        # A close() that came first (another thread, or before this call) leaves nothing to
+        # serve: return as the loop would, not raise from the set-up below.
+        if self._closed(srv):
+            return
         # settimeout bounds an accept() that the wait below found ready but whose connection went
         # before it was taken: the loop comes back to its checks instead of blocking there.
-        srv.settimeout(0.5)
+        try:
+            srv.settimeout(0.5)
+        except OSError:
+            if self._closed(srv):
+                return
+            raise
         # interrupt() and close() wake the wait through this pair. A shutdown() of the listening
         # socket wakes an accept on Linux; macOS refuses it (ENOTCONN: a listener is not
         # connected) and the wait slept on to its end, and no other host is relied on to do as
@@ -418,7 +431,12 @@ class BridgeServer:
         listener that is closed or stopped ends the loop; any other error of the wait or of
         accept() is raised, never taken for a stop."""
         with selectors.DefaultSelector() as sel:
-            sel.register(srv, selectors.EVENT_READ)
+            try:
+                sel.register(srv, selectors.EVENT_READ)
+            except (OSError, ValueError):       # ValueError: the fd is -1, close() came first
+                if self._closed(srv):
+                    return
+                raise
             if wake is not None:
                 sel.register(wake, selectors.EVENT_READ)
             self._serve_until_stopped(srv, wake, sel, idle_timeout, liveness)
