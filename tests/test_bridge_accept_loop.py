@@ -156,17 +156,26 @@ def test_a_listener_that_cannot_accept_is_raised_not_taken_for_a_stop():
         real.close()
 
 
-def test_a_connection_reset_in_the_backlog_does_not_end_the_loop():
+# What accept() may fail with for its one connection: a reset in the backlog (ECONNRESET is
+# Windows' WSAECONNRESET), and the pending network errors Linux's accept(2) says to retry on.
+_ONE_CONNECTION = [n for n in ("ECONNABORTED", "ECONNRESET", "EPROTO", "ENETDOWN", "ENOPROTOOPT",
+                               "EHOSTDOWN", "ENONET", "EHOSTUNREACH", "EOPNOTSUPP", "ENETUNREACH")
+                   if hasattr(errno, n)]
+
+
+@pytest.mark.parametrize("name", _ONE_CONNECTION)
+def test_an_accept_error_of_one_connection_does_not_end_the_loop(name):
     server = BridgeServer(_Medium())
     server.bind()
     real = server._srv
     failed = []
+    code = getattr(errno, name)
 
     def once_aborted():
         if not failed:
             failed.append(1)
             real.accept()[0].close()
-            raise OSError(errno.ECONNABORTED, os.strerror(errno.ECONNABORTED))
+            raise OSError(code, os.strerror(code))
         return real.accept()
     server._srv = _Listener(real, once_aborted)
     t, out = _serving(server)
@@ -181,6 +190,31 @@ def test_a_connection_reset_in_the_backlog_does_not_end_the_loop():
         t.join(2)
         server.close()
         real.close()
+
+
+def test_a_close_before_serve_forever_returns_cleanly():
+    server = BridgeServer(_Medium())
+    server.bind()
+    listener = server._srv
+    server.close()
+    server._srv = listener                               # closed, as a caller may still hold it
+    server.serve_forever()                               # returns: 0d38f49 raised OSError EBADF
+
+
+def test_a_close_racing_the_start_of_serve_forever_returns_cleanly():
+    """close() in another thread while serve_forever sets up its wait: 0d38f49 raised ValueError
+    from the selector's register() of fd -1 in most of these (the review's r6b, 354 of 400)."""
+    raised = []
+    for _ in range(200):
+        server = BridgeServer(_Medium())
+        server.bind()
+        t, out = _serving(server)
+        server.close()
+        t.join(3)
+        assert not t.is_alive()
+        if "raised" in out:
+            raised.append(repr(out["raised"]))
+    assert raised == [], raised[:3]
 
 
 def test_close_from_another_thread_ends_an_idle_loop_at_once():
