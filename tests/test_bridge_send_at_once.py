@@ -1,4 +1,4 @@
-"""The bridge sends what it has at once: Nagle is off on every connection it serves.
+"""The bridge sends what it has at once: Nagle is off on every stream it serves.
 
 The first macOS runs of the suite (1.0.0, ci-macos run 50942487605) ended `probe uart read`
 early, exit 0 and the rest of the output unread, on a board that talks every 20 ms: so a bridge
@@ -14,6 +14,11 @@ the end of the output.
 The pause cannot be shown on Linux loopback, which acknowledges within the gap: these tests pin
 the cause instead, the option on the bridge's side of the connection, red before the fix
 (`server._send_at_once`). Portable: no pty, no signal.
+
+Only the stream. The framed phase keeps Nagle: with it off from HELLO on, a peer that floods
+requests and never reads was dropped at the control-read deadline instead of the write timeout on
+Linux 6.8 (CI run 51104929891, tests/test_bridge_server_contract.py), the server stalled waiting
+to read behind hundreds of single-segment replies.
 """
 
 import socket
@@ -56,15 +61,24 @@ def _nodelay(sock) -> int:
     return sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)
 
 
+def _until(cond, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and not cond():
+        time.sleep(0.01)
+    return cond()
+
+
 def test_an_attached_stream_is_served_without_nagle():
     server, port, t = _serving()
     b = VirtualBackend(f"tcp://127.0.0.1:{port}")
     try:
         b.open()
-        channel = b.stream_open("read")              # STREAM_READY came: the pump is running
+        channel = b.stream_open("read")              # STREAM_READY came: the pump starts
         conn = server._conn
         assert conn is not None
-        assert _nodelay(conn) != 0
+        # The pump sets it as it starts, just after STREAM_READY went: wait for it.
+        assert _until(lambda: _nodelay(conn) != 0)
+        assert _nodelay(b._sock) != 0                # the client's side of the stream too
         assert channel.drain(0) == b""
     finally:
         b.close()
@@ -73,32 +87,17 @@ def test_an_attached_stream_is_served_without_nagle():
         server.close()
 
 
-def test_the_framed_phase_is_served_without_nagle_too():
-    """Set at accept, before HELLO: a framed reply is one send, a stream needs no second call."""
-    server, port, t = _serving()
-    s = socket.create_connection(("127.0.0.1", port), timeout=5)
-    try:
-        # Accepted, no HELLO sent. `_conn` is set just before the option: wait for both.
-        deadline, conn = time.monotonic() + 5, None
-        while time.monotonic() < deadline and not (conn is not None and _nodelay(conn)):
-            time.sleep(0.01)
-            conn = server._conn
-        assert conn is not None
-        assert _nodelay(conn) != 0
-    finally:
-        s.close()
-        server.interrupt()
-        t.join(5)
-        server.close()
-
-
-def test_the_client_sends_without_nagle_too():
-    """The console's keys, from the client's side of the same connection (the review's nit)."""
+def test_the_framed_phase_keeps_nagle_on_both_sides():
+    """Request and reply, no idle gap: Nagle stays, so that a peer that never reads fills by bytes
+    and the server's write gives up at the write timeout (see the module docstring)."""
     server, port, t = _serving()
     b = VirtualBackend(f"tcp://127.0.0.1:{port}")
     try:
-        b.open()
-        assert _nodelay(b._sock) != 0
+        b.open()                                     # HELLO and WELCOME, framed
+        conn = server._conn
+        assert conn is not None
+        assert _nodelay(conn) == 0
+        assert _nodelay(b._sock) == 0
     finally:
         b.close()
         server.interrupt()

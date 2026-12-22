@@ -271,7 +271,8 @@ def _drain(sock: socket.socket) -> bool:
 
 
 def _send_at_once(conn: socket.socket) -> None:
-    """Turn Nagle off on a served connection (TCP_NODELAY): every send goes out when it is made.
+    """Turn Nagle off on a connection that has become a raw stream (TCP_NODELAY): every send of
+    the pump goes out when it is made.
 
     With Nagle, a small send waits while an earlier one is not acknowledged, and a client that
     only reads acknowledges late: about 40 ms on Linux loopback, 100 to 200 ms on macOS, up to
@@ -280,7 +281,15 @@ def _send_at_once(conn: socket.socket) -> None:
     them, and `probe uart read` takes such a pause for the end of the output: it returned
     early, exit 0, the rest unread, and a bridge stopped during the read was not reported as a
     cut. A socket that refuses the option (already reset) is served as it is; its next send or
-    recv fails on its own."""
+    recv fails on its own.
+
+    Only the stream: the framed phase is request and reply, with no idle gap to misread, and it
+    keeps Nagle. Set from HELLO on, it changed how a peer that floods requests and never reads is
+    dropped: on Linux 6.8 (the ubuntu-24.04 runners) each small ERROR went out as its own segment,
+    the peer's tiny receive buffer was full after about 400 of them, and the two ends stalled with
+    the server waiting to READ, so the connection ended at the control-read deadline instead of
+    the write timeout (tests/test_bridge_server_contract.py, CI run 51104929891). Coalesced by
+    Nagle, the same replies fill the peer by bytes and the server's write gives up as it should."""
     try:
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     except OSError:
@@ -616,7 +625,6 @@ class BridgeServer:
         # Every write on this connection is bounded (a peer that never reads cannot hold the
         # daemon); every read sets its own deadline in `_read_control` and restores this one.
         conn.settimeout(self._write_timeout)
-        _send_at_once(conn)
         r = conn.makefile("rb")
         w = conn.makefile("wb")
         try:
@@ -945,6 +953,7 @@ class BridgeServer:
         its read as cut. probe-bridge never announces `stream_end`, so no client may read one of
         its closes as the end of a stream; an orderly close, unlike a reset, also delivers every
         byte already sent and survives a relay (ssh -L) as what it is."""
+        _send_at_once(conn)
         conn.settimeout(self._write_timeout)
         try:
             self._pump_loop(conn, mode)
