@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 
 import pytest
 
@@ -69,3 +70,17 @@ def _hci_refusal():
 needs_hci_host = pytest.mark.skipif(
     _hci_refusal() is not None,
     reason="the hci backend is refused on this host (not validated there yet, core/platforms.py)")
+
+
+def tty_attrs_as_set(attrs: list) -> list:
+    """`termios.tcgetattr(fd)` as a program sets it: without PENDIN in c_lflag on a host whose
+    kernel sets that bit on its own. macOS (a BSD tty) raises it when a terminal goes from raw
+    back to canonical, there may be raw input to reprocess, and clears it at the next read: a
+    restore that wrote the saved settings back exactly reads back with it (lflag 1483 saved,
+    536872395 = 1483 | PENDIN after, the 1.0.0 ci-macos run). Linux never sets it, so there the
+    settings are compared whole. Every other bit is compared on every host."""
+    attrs = list(attrs)
+    if HAS_PTY and not sys.platform.startswith("linux"):
+        import termios
+        attrs[3] &= ~getattr(termios, "PENDIN", 0)
+    return attrs

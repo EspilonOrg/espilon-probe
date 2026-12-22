@@ -28,7 +28,7 @@ from espilon_probe.backends.virtual import VirtualBackend
 from espilon_probe.core import console, wire
 from espilon_probe.core.errors import ProbeError
 
-from _host import needs_pty
+from _host import needs_pty, tty_attrs_as_set
 
 # Every test here drives run_console on a pty (or its POSIX no-tty refusal); off POSIX the console
 # is refused before any of it (tests/test_platforms.py).
@@ -216,8 +216,27 @@ def _drive(*, script, echo=True, banner=b"", local_echo=False, eol="cr", replay_
         os.close(slave)
     latency = (state["ended_at"] - state["escape_at"]
                if "ended_at" in state and "escape_at" in state else None)
+    restored = tty_attrs_as_set(saved_before) == tty_attrs_as_set(saved_after)
     return {"code": code, "stdout": bytes(out), "received": bytes(state["received"]),
-            "termios_restored": saved_before == saved_after, "detach_latency": latency}
+            "termios_restored": restored, "detach_latency": latency}
+
+
+def test_the_restore_check_drops_only_the_bit_a_bsd_kernel_sets():
+    """`termios_restored` compares through tty_attrs_as_set: it may ignore PENDIN, which macOS
+    sets on its own after a restore, and nothing else; on Linux, nothing at all."""
+    import sys
+    base = [0x2B02, 0x3, 0x4B00, 1483, 9600, 9600, [b"\x00"] * 20]
+    pendin = base[:3] + [base[3] | termios.PENDIN] + base[4:]
+    for bit in (termios.ICANON, termios.ECHO, termios.ISIG, termios.IEXTEN):
+        changed = base[:3] + [base[3] ^ bit] + base[4:]
+        assert tty_attrs_as_set(changed) != tty_attrs_as_set(base), hex(bit)
+    for i in (0, 1, 2, 4, 5):
+        changed = list(base)
+        changed[i] ^= 0x1
+        assert tty_attrs_as_set(changed) != tty_attrs_as_set(base), i
+    linux = sys.platform.startswith("linux")
+    assert (tty_attrs_as_set(pendin) == tty_attrs_as_set(base)) is not linux
+    assert pendin[3] == base[3] | termios.PENDIN                   # the input is left as it was
 
 
 def test_stdin_is_forwarded_to_the_device():
