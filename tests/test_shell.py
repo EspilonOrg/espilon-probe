@@ -5,6 +5,8 @@ import errno
 import os
 import socket
 import sys
+import struct
+import threading
 import time
 
 import pytest
@@ -55,6 +57,8 @@ def _connected(port, capsys):
     'export ESP_PROBE="tcp://espilon.net:40001"',
     '$env:ESP_PROBE="tcp://espilon.net:40001"',
     "ESP_PROBE=tcp://espilon.net:40001",
+    "export ESP_PROBE=tcp://espilon.net:40001  # my lab",
+    "export ESP_PROBE=tcp://espilon.net:40001;",
     "  tcp://espilon.net:40001  ",
     "espilon.net:40001",
 ])
@@ -63,7 +67,7 @@ def test_every_form_a_lab_page_gives_is_an_address(line):
 
 
 @pytest.mark.parametrize("line", ["read 0x0003", "send a:b", "scan", "host:port", "tcp://a b:1",
-                                  "export OTHER=tcp://a:1", "/dev/ttyUSB0", ""])
+                                  "export OTHER=tcp://a:1", "export ESP_PROBE=tcp://a:1; probe info", "/dev/ttyUSB0", ""])
 def test_a_command_is_not_taken_for_an_address(line):
     assert shell.pasted_address(line) is None
 
@@ -138,7 +142,9 @@ def test_a_lab_that_stopped_is_said_and_connect_finds_it_again(capsys):
         _stop(srv)
 
 
-@pytest.mark.parametrize("other", [UART, {**BLE, "meta": {"device": "ANOTHER"}}])
+@pytest.mark.parametrize("other", [
+    UART, {**BLE, "meta": {"device": "ANOTHER"}}, {**BLE, "meta": {"device": "LOCK", "hint": "x"}},
+    {**BLE, "channels": [37]}, {**BLE, "verbs": ["scan", "gatt", "sniff"]}])
 def test_another_lab_on_the_same_port_receives_nothing(other, capsys):
     srv, port = _ble()
     sh = _connected(port, capsys)
@@ -149,7 +155,7 @@ def test_another_lab_on_the_same_port_receives_nothing(other, capsys):
     try:
         sh.handle("write 2 01")
         err = capsys.readouterr().err
-        assert "another target answers" in err and "Nothing was sent" in err
+        assert "another lab answers" in err and "was not sent" in err
         assert seen == [] and sh.lost
         sh.handle("connect")
         assert not sh.lost
@@ -216,7 +222,7 @@ def test_uart_sends_the_whole_line_and_the_rate_asked_for(capsys, monkeypatch):
         assert rates == [{}, {}, {"baud": 9600}]
         sh.handle("cli")
         assert "--baud 9600 uart send help" in capsys.readouterr().out
-        for bad in ("baud 0", "baud x", "baud 1 2", "baud -5"):
+        for bad in ("baud 0", "baud 99999999999999999999", "baud x", "baud 1 2", "baud -5"):
             sh.handle(bad)
         assert sh.baud == 9600
     finally:
@@ -269,3 +275,155 @@ def test_shell_needs_a_terminal(monkeypatch):
 def test_a_windows_path_keeps_its_backslashes(monkeypatch):
     monkeypatch.setattr(shell.os, "name", "nt")
     assert shell.split(r'dump -w C:\tmp\a.pcap "x y"') == ["dump", "-w", r"C:\tmp\a.pcap", "x y"]
+
+
+class _Raw:
+    """A server that answers every connection with `reply`, then closes it."""
+
+    def __init__(self, reply=b"", hold=False):
+        self.reply, self.hold, self.held = reply, hold, []
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            if self.hold:
+                self.held.append(c)
+                continue
+            try:
+                c.recv(4096)
+                c.sendall(self.reply)
+                c.shutdown(socket.SHUT_WR)
+                c.recv(4096)
+            except OSError:
+                pass
+            c.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.sock.close()
+        for c in self.held:
+            c.close()
+
+
+def _frame(body: bytes) -> bytes:
+    return struct.pack(">I", len(body)) + body
+
+
+@pytest.mark.parametrize("reply", [
+    b"HTTP/1.1 400 Bad Request\r\n\r\n", _frame(b""), _frame(b"\xff\xfe"), _frame(b"{}")[:5],
+    _frame(b"[1]"), _frame(b"[" * 990 + b"]" * 990), _frame(b'{"t":"welcome","capabilities":3}'),
+    b""])
+def test_no_answer_to_connect_costs_the_prompt(reply, capsys):
+    with _Raw(reply) as srv:
+        lines = iter([f"127.0.0.1:{srv.port}", "help", "exit"])
+        assert shell.Shell({}, read_line=lambda prompt: next(lines)).loop() == 0
+    got = capsys.readouterr()
+    assert "cannot connect to" in got.err and "internal error" not in got.err
+    assert "this prompt:" in got.out
+
+
+def test_a_line_that_is_not_utf8_keeps_the_prompt(capsys):
+    def bad():
+        raise UnicodeDecodeError("utf-8", b"\xe9", 0, 1, "bad")
+    steps = iter([bad, lambda: "exit"])
+    assert shell.Shell({}, read_line=lambda prompt: next(steps)()).loop() == 0
+    assert "not UTF-8" in capsys.readouterr().err
+
+
+def test_a_failure_that_is_not_the_lab_does_not_call_it_lost(capsys, monkeypatch):
+    srv, port = _ble(caps={**BLE, "verbs": ["scan", "gatt", "inject"]})
+    try:
+        sh = _connected(port, capsys)
+        sh.handle("inject --read /nonexistent")
+        assert "cannot read frame file" in capsys.readouterr().err and not sh.lost
+    finally:
+        _stop(srv)
+    monkeypatch.setenv("ESP_PROBE_TXN_TIMEOUT", "1")
+    with _Raw(_frame(b'{"t":"error","msg":"3 baud not supported"}')) as srv:
+        sh.address = f"tcp://127.0.0.1:{srv.port}"
+        sh.handle("read 3")
+        err = capsys.readouterr().err
+        assert "3 baud not supported" in err and "does not answer" not in err and not sh.lost
+
+
+def test_a_busy_lab_is_not_lost(capsys, monkeypatch):
+    from espilon_probe.backends import virtual
+    monkeypatch.setattr(virtual, "_handshake_timeout", lambda: 0.2)
+    srv, port = _ble()
+    sh = _connected(port, capsys)
+    _stop(srv)
+    with _Raw(hold=True) as srv:
+        sh.address = f"tcp://127.0.0.1:{srv.port}"
+        sh.handle("read 3")
+        assert "may be busy" in capsys.readouterr().err and not sh.lost
+
+
+def test_a_lab_that_stops_during_a_command_is_lost(capsys):
+    srv, port = _ble()
+    sh = _connected(port, capsys)
+
+    def die(args, b):
+        _stop(srv)
+        raise RuntimeError("connection closed by target")
+    real, cli._dispatch = cli._dispatch, die
+    try:
+        sh.handle("read 3")
+    finally:
+        cli._dispatch = real
+    assert sh.lost and "Start it again" in capsys.readouterr().err
+
+
+def test_the_stored_rate_and_backend_are_not_the_labs(capsys):
+    captured = {}
+    srv, port = serve_mock(UART, lambda msg: None, captured=captured)
+    try:
+        sh = shell.Shell({"baud": 57600, "backend": "serial", "target": "/dev/ttyUSB0"})
+        sh.handle(f"127.0.0.1:{port}")
+        sh.handle("info")
+        assert captured["hello"].get("config", {}) == {}
+        sh.handle("baud 9600")
+        capsys.readouterr()
+        sh.handle("cli")                      # `info` ran before the rate was set
+        assert capsys.readouterr().out == \
+            f"probe --backend virtual --target tcp://127.0.0.1:{port} info\n"
+    finally:
+        _stop(srv)
+
+
+def test_debug_shows_the_traceback_and_keeps_the_prompt(capsys, monkeypatch):
+    monkeypatch.setenv("PROBE_DEBUG", "1")
+    srv, port = _ble()
+    try:
+        sh = _connected(port, capsys)
+        assert sh.handle("read zz") is True
+        assert "Traceback" in capsys.readouterr().err
+    finally:
+        _stop(srv)
+
+
+def test_only_what_the_lab_offers_is_listed(capsys):
+    srv, port = _ble(caps={**BLE, "verbs": ["scan"]})
+    try:
+        sh = _connected(port, capsys)
+        assert "read" not in sh.words() and "scan" in sh.words()
+    finally:
+        _stop(srv)
+
+
+def test_connect_alone_tries_the_last_address_again(capsys):
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    sh = shell.Shell({})
+    sh.handle(f"127.0.0.1:{port}")
+    capsys.readouterr()
+    sh.handle("connect")
+    assert f"cannot connect to tcp://127.0.0.1:{port}" in capsys.readouterr().err

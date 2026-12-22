@@ -8,8 +8,10 @@ a connection that stays quiet (10 s for probe-bridge), a UART connection cannot 
 once it streams, and a second terminal must be able to use the lab. A lab keeps its state in its
 container, not in the connection, so nothing is lost between two lines.
 
-What it keeps is the address and what answered there (protocol, shape, server, device name). A lab that stops
-frees its port, and another lab can get it: when what answers has changed, nothing is sent.
+What it keeps is the address and what answered there (the server and its capabilities). A lab that
+stops frees its port, and another lab can get it: when what answers has changed, the command is not
+sent. Two labs that announce the same thing cannot be told apart, nor can a lab from its own
+restart: the wire carries no instance identity.
 """
 
 from __future__ import annotations
@@ -20,13 +22,18 @@ import shlex
 import sys
 import time
 
-from .core.errors import ProbeError
+from .core import wire
+from .core.errors import ConnectionClosed, ProbeError, Unreachable
 from .core.render import safe_text
 
 # How long `connect` waits for a lab whose port is not open yet: a lab page shows the address a few
 # seconds before the lab listens.
 START_WAIT = 15.0
 _RETRY_EVERY = 0.5
+
+# What a server reports about the line itself: it changes while the lab stays the same.
+_VOLATILE_META = ("baud", "line_baud", "rx_dropped")
+_MAX_BAUD = 100_000_000
 
 # The verb group of each protocol: `read 0x0003` on a BLE lab is `gatt read 0x0003`.
 _GROUPS = {"ble": "gatt", "can": "can", "uart": "uart", "jtag": "jtag", "spi": "spi",
@@ -43,7 +50,7 @@ _BUILTINS = {
     "exit": "leave (Ctrl-D too)",
 }
 
-_EXPORT = re.compile(r"""^(?:export\s+|set\s+|\$env:)?ESP_PROBE\s*=\s*(["']?)(.*?)\1\s*;?$""", re.I)
+_EXPORT = re.compile(r"""^(?:export\s+|set\s+|\$env:)?ESP_PROBE\s*=\s*(["']?)([^"'#;]*)\1\s*;?\s*(?:#.*)?$""", re.I)
 _HOST_PORT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}$")
 
 
@@ -83,7 +90,9 @@ class Shell:
         self.offered: list[str] = []
         self.baud: int | None = None        # UART: the line rate asked for, None for the lab's own
         self.lost = False
-        self.last: list[str] | None = None  # the last command, as `probe` words
+        self.last: list[str] | None = None  # the last command, as `probe` words, and its rate
+        self.last_baud: int | None = None
+        self.wanted: str | None = None      # the last address given, for a bare `connect`
 
     @staticmethod
     def _subcommands(parser) -> dict:
@@ -100,10 +109,12 @@ class Shell:
     def short_commands(self) -> list[str]:
         """The commands of the lab's own protocol, typed without their group."""
         group = self.group()
-        if group is None:
+        if group is None or (group != "can" and group not in self.offered):
             return []
+        needs = self.cli._CAN_REQUIRES if group == "can" else {}
         names = [n for n in self._subcommands(self.verbs[group])
-                 if n not in self.verbs and n not in _BUILTINS]
+                 if n not in self.verbs and n not in _BUILTINS
+                 and needs.get(n, group) in (group, *self.offered)]
         aliased = {full for (g, _), full in _ALIASES.items() if g == group}
         return sorted([n for n in names if n not in aliased]
                       + [a for g, a in _ALIASES if g == group])
@@ -143,6 +154,12 @@ class Shell:
             if isinstance(done.code, str):
                 self._say_err(done.code)
             return done if done.code not in (0, None) else None
+        except Exception as e:               # PROBE_DEBUG=1 lets it through: show it, keep the prompt
+            import traceback
+            traceback.print_exc()
+            done = SystemExit(1)
+            done.__context__ = e
+            return done
         return None
 
     @staticmethod
@@ -152,22 +169,25 @@ class Shell:
 
     def _identity(self, backend) -> tuple:
         caps = backend.capabilities()
-        name = caps.meta.get("device")
-        return (str(caps.protocol), str(caps.shape), getattr(backend, "server", None),
-                name if isinstance(name, str) else None)
+        meta = {k: v for k, v in caps.meta.items() if k not in _VOLATILE_META}
+        name = meta.get("device")
+        return (str(caps.protocol), name if isinstance(name, str) else None, str(caps.shape),
+                getattr(backend, "server", None), caps.verbs, caps.channels, meta)
 
     def _still_the_same(self, backend) -> None:
         now = self._identity(backend)
         if now != self.seen:
             self.lost = True
+            was, is_now = self._describe(self.seen), self._describe(now)
+            change = (f"it was {was}, it is now {is_now}" if was != is_now else
+                      f"still {is_now}, but it announces other commands or details")
             raise ProbeError(
-                f"another target answers at {self.address}: it was {self._describe(self.seen)}, it "
-                f"is now {self._describe(now)}. Nothing was sent. Paste the address your lab page "
+                f"another lab answers at {self.address}: {change}. The command was not sent. Paste the address your lab page "
                 "shows, or type `connect` to use this one")
 
     @staticmethod
     def _describe(seen: tuple) -> str:
-        name = f" '{safe_text(seen[3], limit=60)}'" if seen[3] else ""
+        name = f" '{safe_text(seen[1], limit=60)}'" if seen[1] else ""
         return safe_text(seen[0], limit=40) + name
 
     def execute(self, words: list[str]) -> None:
@@ -179,7 +199,7 @@ class Shell:
             self._say_err("probe: --backend, --target, --baud and --spi-hz do not apply here: the "
                           "prompt holds the target (`connect` changes it)")
             return
-        self.last = words
+        self.last, self.last_baud = words, self.baud
         opened = []
 
         def on_open(backend):
@@ -191,10 +211,40 @@ class Shell:
 
         def run():
             self.cli._refuse_non_utf8(args, self.parser)
-            return self.cli._run(args, self.cfg, on_open=on_open)
+            return self.cli._run(args, cfg, on_open=on_open)
+        # The stored defaults are for the devices of this machine: only the scan window applies.
+        cfg = {k: v for k, v in self.cfg.items() if k not in ("backend", "target", "baud")}
         failed = self._guarded(run)
-        if failed is not None and not opened and failed.code not in (2, 130):
+        if failed is None or self.lost:
+            return
+        cause = failed.__context__
+        if opened:
+            if self._cut(cause) and not self._answers():
+                self._lab_gone()             # it stopped while the command ran
+        elif self._no_connection(cause):
             self._lab_gone()
+
+    @staticmethod
+    def _no_connection(e) -> bool:
+        """Whether nothing answered as a lab. Not a busy lab, one that refused and said why, or a
+        file of this machine: those are ProbeErrors with their own line."""
+        return isinstance(e, (OSError, Unreachable)) or \
+            (isinstance(e, RuntimeError) and not isinstance(e, ProbeError))
+
+    @staticmethod
+    def _cut(e) -> bool:
+        return isinstance(e, (OSError, ConnectionClosed)) or \
+            (isinstance(e, RuntimeError) and not isinstance(e, ProbeError))
+
+    def _answers(self) -> bool:
+        backend = self.cli._make_backend("virtual", self.address)
+        try:
+            backend.open()
+        except Exception as e:
+            return not self._no_connection(e)
+        finally:
+            backend.close()
+        return True
 
     def _lab_gone(self) -> None:
         # Only a connection that failed reaches this: a usage error is status 2.
@@ -204,7 +254,7 @@ class Shell:
 
     # -- the prompt's own commands --------------------------------------------------------------
     def connect(self, address: str | None) -> bool:
-        address = address or self.address
+        address = address or self.address or self.wanted
         if address is None:
             self._say_err("probe: connect to what? Paste the ESP_PROBE line of the lab page, or "
                           "type connect tcp://HOST:PORT")
@@ -215,6 +265,7 @@ class Shell:
                           "(tcp://HOST:PORT). For a device on this machine, use the commands "
                           "outside this prompt for now: probe --backend serial --target DEVICE ...")
             return False
+        self.wanted = found
         deadline = time.monotonic() + START_WAIT
         waiting = False
         while True:
@@ -222,7 +273,10 @@ class Shell:
             try:
                 backend.open()
                 break
-            except ConnectionRefusedError as e:
+            except Exception as e:           # whatever answers there, the prompt stays
+                if not self._starting(e):
+                    self._cannot_connect(found, e)
+                    return False
                 if time.monotonic() >= deadline:
                     self._cannot_connect(found, e)
                     return False
@@ -231,9 +285,6 @@ class Shell:
                     print("nothing listens there yet, waiting for the lab to start "
                           "(Ctrl-C to stop) ...", flush=True)
                 time.sleep(_RETRY_EVERY)
-            except (ProbeError, RuntimeError, OSError, ValueError, TypeError) as e:
-                self._cannot_connect(found, e)
-                return False
         try:
             seen = self._identity(backend)
             if found != self.address or seen != self.seen:
@@ -249,12 +300,20 @@ class Shell:
               + "   (help for more)")
         return True
 
+    @staticmethod
+    def _starting(e: Exception) -> bool:
+        """Refused, or accepted and closed at once: a lab (or the proxy in front of it) starting."""
+        return isinstance(e, (ConnectionRefusedError, ConnectionResetError)) or \
+            (isinstance(e, RuntimeError) and str(e).startswith("handshake failed"))
+
     def _cannot_connect(self, address: str, e: Exception) -> None:
-        if address == self.address:
+        if address == self.address and self._no_connection(e):
             self.lost = True
+        if isinstance(e, wire.ProtocolError):
+            e = ProbeError("what answers there is not a probe target")
         self._say_err(f"probe: cannot connect to {safe_text(address, limit=80)}: "
                       f"{safe_text(str(e), limit=300)}")
-        if isinstance(e, ConnectionRefusedError):
+        if self._starting(e):
             self._say_err("Is the lab started, and is this the address its page shows now? It "
                           "changes each time the lab starts.")
 
@@ -266,15 +325,18 @@ class Shell:
             print("not connected")
             return
         print(f"left {self.where()} (the lab keeps running: stop it on its page)")
-        self.address = self.seen = self.last = self.baud = None
+        self.address = self.seen = self.last = self.baud = self.wanted = None
         self.lost = False
 
     def show_cli(self) -> None:
         if self.last is None:
             print("no command yet")
             return
-        rate = [] if self.baud is None else ["--baud", str(self.baud)]
-        print(shlex.join(["probe", "--target", self.address, *rate, *self.last]))
+        rate = [] if self.last_baud is None else ["--baud", str(self.last_baud)]
+        # Outside, a stored or exported backend would apply: name this one.
+        other = os.environ.get("ESP_PROBE_BACKEND") or self.cfg.get("backend") or "virtual"
+        backend = [] if other == "virtual" else ["--backend", "virtual"]
+        print(shlex.join(["probe", *backend, "--target", self.address, *rate, *self.last]))
 
     def set_baud(self, words: list[str]) -> None:
         if self.group() != "uart":
@@ -284,10 +346,10 @@ class Shell:
             return
         if words:
             text = words[0]
-            if len(words) > 1 or not (text.isascii() and text.isdigit()) or not 0 < int(text[:12]):
-                self._say_err("probe: baud takes one rate above 0, as in: baud 9600")
+            if len(words) > 1 or not (text.isascii() and text.isdigit()) or not 0 < int(text[:12]) <= _MAX_BAUD:
+                self._say_err("probe: baud takes one rate, as in: baud 9600")
                 return
-            self.baud = int(text[:12])
+            self.baud = int(text)
         print("the lab's own line rate" if self.baud is None else f"{self.baud} baud")
 
     def help(self, words: list[str]) -> None:
@@ -408,11 +470,16 @@ class Shell:
             except KeyboardInterrupt:
                 print()                      # Ctrl-C drops the line being typed, as in a shell
                 continue
+            except UnicodeDecodeError:
+                self._say_err("probe: that line is not UTF-8 text (check the terminal's locale)")
+                continue
             try:
                 if not self.handle(line):
                     return 0
             except KeyboardInterrupt:
                 print()
+            except Exception as e:           # one line must never cost the session
+                self._say_err(f"probe: internal error: {safe_text(str(e), limit=300)}")
 
 
 def _use_readline(shell: Shell) -> None:
@@ -438,12 +505,13 @@ def run(cfg: dict, address: str | None = None) -> int:
     shell = Shell(cfg)
     _use_readline(shell)
     print("probe shell: type help, or exit to leave.")
-    address = address or (os.environ.get("ESP_PROBE") or "").strip() or None
+    if address is None:
+        address = (os.environ.get("ESP_PROBE") or "").strip() or None
     if address is None:
         print("Start a lab on its page, then paste its ESP_PROBE line here.")
     else:
         try:
-            shell.connect(address)
+            shell.connect(address or " ")
         except KeyboardInterrupt:
             print()
     return shell.loop()

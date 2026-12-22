@@ -35,6 +35,11 @@ class ConnectionClosed(ProbeError):
         self.received = received
 
 
+class Unreachable(ProbeError):
+    """The connection could not be made in time: nothing answers at that address. Told apart from a
+    target that accepted the connection and is busy, or refused it and said why."""
+
+
 class UsageError(ProbeError):
     """The command line asks for something that does not apply: an unknown backend, an option the
     current protocol cannot honour. The CLI prints `probe: {msg}` and exits 2, the usage-error code

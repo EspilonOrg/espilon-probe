@@ -126,8 +126,9 @@ probe --target tcp://espilon.net:PORT gatt read 0x0003
 - You can take your time: no connection stays open between two commands, and a second terminal can
   use the lab too.
 - When the lab stops or reaches its time limit, the prompt says `lost`. Start it again on its page
-  and paste the new line: the port changes. When another kind of lab answers at the old address,
-  nothing is sent to it.
+  and paste the new line: the port changes. When what answers at the old address announces
+  something else (another protocol, name or set of commands), your command is not sent to it. Two
+  labs that announce the same thing look the same: check the address on your lab's page.
 - `disconnect` forgets the lab, it does not stop it: that is done on its page.
 
 It is for labs. For a device on this machine, use the commands with `--backend`.

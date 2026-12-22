@@ -27,7 +27,7 @@ from ..core.backend import (
     Backend,
     Capabilities,
 )
-from ..core.errors import ConnectionClosed, ProbeError
+from ..core.errors import ConnectionClosed, ProbeError, Unreachable
 from ..core.render import safe_text
 
 # Client-side ceiling for a single request/response transaction (info/scan/inject/replay and
@@ -437,7 +437,7 @@ class VirtualBackend(Backend):
         host, port = self._endpoint()
         budget = _handshake_timeout()
         deadline = time.monotonic() + budget
-        silent = ProbeError(
+        silent = Unreachable(
             f"target did not answer the handshake within {budget:g}s (is the target running?)")
         try:
             sock = socket.create_connection((host, port), timeout=budget)
