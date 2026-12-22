@@ -442,8 +442,9 @@ What remains, and what the client cannot see:
 - A connection that stays open while nothing reaches the client (a network path that drops packets
   without closing, a server frozen without dying) is a quiet line: the read ends at its timeout or
   idle gap with exit status 0. TCP gives no faster signal.
-- A relay that holds small writes back (Nagle on its own sockets) adds pauses no server can
-  remove: one longer than the idle gap ends the read there, with exit status 0.
+- A pause on the path longer than the idle gap (a retransmit, a busy hop, a relay that holds
+  small writes back with Nagle on its own sockets) ends the read there, with exit status 0: no
+  server can remove it, and a cut that comes after it is not seen by that read.
 - On a server that declared `stream_end: "close"`, a cut after the first byte looks like the end of
   the stream: that is the price of the declaration, which is why `probe-bridge` does not make it.
 
