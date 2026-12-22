@@ -8,6 +8,7 @@ without any real target server in the tool repo.
 from __future__ import annotations
 
 import select
+import socket
 import socketserver
 import threading
 
@@ -104,6 +105,10 @@ def serve_stream_mock(caps: dict, state: dict | None = None, host: str = "127.0.
         def _pump(self, mode):
             sock = self.connection
             sock.setblocking(True)
+            # Nagle off, as the real bridge (bridges/server.py `_send_at_once`): a chunk added to
+            # the FIFO goes out at once, not after the client's late acknowledgement of the last
+            # one, which on macOS outlasts the client's idle gap and ends its read early.
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             feed = mode in ("read", "duplex")
             while True:
                 if feed:

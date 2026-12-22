@@ -244,6 +244,23 @@ def _bind_option() -> int:
     return socket.SO_REUSEADDR if exclusive is None else exclusive
 
 
+def _send_at_once(conn: socket.socket) -> None:
+    """Turn Nagle off on a served connection (TCP_NODELAY): every send goes out when it is made.
+
+    With Nagle, a small send waits while an earlier one is not acknowledged, and a client that
+    only reads acknowledges late: about 40 ms on Linux loopback, 100 to 200 ms on macOS, up to
+    200 ms across a network or from a Windows client. The device's bytes, pumped in small chunks
+    as they come, then reach the client in bursts with pauses over UART_READ_IDLE_GAP between
+    them, and `probe uart read` takes such a pause for the end of the output: it returned
+    early, exit 0, the rest unread, and a bridge stopped during the read was not reported as a
+    cut. A socket that refuses the option (already reset) is served as it is; its next send or
+    recv fails on its own."""
+    try:
+        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+
+
 def _peer_gone(conn) -> bool:
     """True when the client closed its end: the socket reads as end of file. Pending bytes (a
     client that sent something during the capture) are left where they are."""
@@ -486,6 +503,7 @@ class BridgeServer:
         # Every write on this connection is bounded (a peer that never reads cannot hold the
         # daemon); every read sets its own deadline in `_read_control` and restores this one.
         conn.settimeout(self._write_timeout)
+        _send_at_once(conn)
         r = conn.makefile("rb")
         w = conn.makefile("wb")
         try:
