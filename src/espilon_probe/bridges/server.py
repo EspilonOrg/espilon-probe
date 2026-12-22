@@ -313,6 +313,10 @@ class BridgeServer:
         # interrupt() or never served. A lock here was one more lock a signal could catch held.
         self._conn: socket.socket | None = None
         self._stopping = False
+        # The write end of the pair serve_forever's accept wait also watches: interrupt() sends a
+        # byte on it. Set by serve_forever before it reads `_stopping`, read by interrupt() after
+        # it sets it: the same order as `_conn`, so one of the two always sees the other.
+        self._waker: socket.socket | None = None
 
     def bind(self) -> int:
         """Bind + listen; return the chosen port (so an auto-spawn launcher can read it back).
@@ -360,6 +364,25 @@ class BridgeServer:
         # concurrent close() (which clears self._srv and shuts the socket) makes accept raise
         # OSError, ending the loop cleanly rather than tripping an AttributeError on None.
         srv.settimeout(0.5)
+        # interrupt() wakes the wait through this pair. Its shutdown() of the listening socket
+        # wakes an accept on Linux; macOS refuses it (ENOTCONN: a listener is not connected) and
+        # the wait slept on to its end, and no other host is relied on to do as Linux does. A
+        # host that gives no pair waits on the timeout alone, as before.
+        try:
+            wake, waker = socket.socketpair()
+            waker.setblocking(False)
+        except OSError:
+            wake = waker = None
+        self._waker = waker
+        try:
+            self._accept_loop(srv, wake, idle_timeout, liveness)
+        finally:
+            self._waker = None
+            for end in (wake, waker):
+                if end is not None:
+                    end.close()
+
+    def _accept_loop(self, srv, wake, idle_timeout: float | None, liveness) -> None:
         last_active = time.monotonic()
         while True:
             if self._stopping:
@@ -369,11 +392,15 @@ class BridgeServer:
             if idle_timeout is not None and (time.monotonic() - last_active) > idle_timeout:
                 return                          # idle long enough: retire the daemon
             try:
+                if wake is not None:
+                    ready, _, _ = select.select([srv, wake], [], [], 0.5)
+                    if srv not in ready:
+                        continue                # the wait is over, or interrupt(): the checks
                 conn, _ = srv.accept()
             except socket.timeout:
                 continue
-            except OSError:
-                return
+            except (OSError, ValueError):
+                return                          # close(): the listening socket is gone
             self._conn = conn
             if self._stopping:                  # interrupt() came after the accept: never served
                 self._conn = None
@@ -415,9 +442,15 @@ class BridgeServer:
             if sock is None:
                 continue
             try:
-                sock.shutdown(socket.SHUT_RDWR)     # wakes a select, a recv, a send or an accept
-            except OSError:
+                sock.shutdown(socket.SHUT_RDWR)     # wakes a select, a recv, a send; an accept
+            except OSError:                         # on Linux only, hence the waker below
                 pass
+        waker = self._waker
+        if waker is not None:
+            try:
+                waker.send(b"\0")                   # wakes the accept wait on every host
+            except OSError:
+                pass                                # closed (the loop returned) or already full
 
     def close(self) -> None:
         if self._srv is not None:

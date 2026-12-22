@@ -536,6 +536,38 @@ def test_an_interrupt_between_two_sessions_stops_the_idle_loop_at_once():
         server.close()
 
 
+def test_an_interrupt_stops_the_idle_loop_at_once_where_a_listener_cannot_be_shut_down():
+    """macOS refuses shutdown() on a listening socket (ENOTCONN) and leaves an accept wait asleep:
+    the 1.0.0 ci-macos run measured 0.33 s for the test above, the end of the accept wait. Here
+    the listener refuses it on every host, as there, and the loop must still return at once."""
+    import errno
+    import threading
+    from espilon_probe.bridges.server import BridgeServer
+    server = BridgeServer(_StreamMedium())
+    server.bind()
+    real = server._srv
+
+    class NoShutdown:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def shutdown(self, how):
+            raise OSError(errno.ENOTCONN, os.strerror(errno.ENOTCONN))
+    server._srv = NoShutdown()
+    done = threading.Event()
+    t = threading.Thread(target=lambda: (server.serve_forever(), done.set()), daemon=True)
+    t.start()
+    try:
+        time.sleep(0.1)                              # inside its first accept wait
+        t0 = time.monotonic()
+        server.interrupt()
+        assert done.wait(2.0)
+        assert time.monotonic() - t0 < 0.25
+    finally:
+        server.close()
+        real.close()
+
+
 def test_a_connection_accepted_as_interrupt_runs_is_closed_unserved():
     """The accept/interrupt race: interrupt() lands after accept() returned and before the
     connection is published, so it cannot shut that connection down. serve_forever must see it
