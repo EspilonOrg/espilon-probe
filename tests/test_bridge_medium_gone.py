@@ -28,7 +28,7 @@ from espilon_probe.bridges import cli as bridge_cli
 from espilon_probe.bridges.server import BridgeServer
 from espilon_probe.core.errors import ConnectionClosed
 
-from _host import needs_posix_signals, needs_pty
+from _host import needs_posix_signals, needs_pty, tty_attrs_as_set
 
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 CAPS = {"protocol": "uart", "channels": [], "verbs": ["uart"], "shape": "stream", "meta": {}}
@@ -328,7 +328,7 @@ def test_a_console_on_a_line_that_dies_says_connection_closed_and_exits_1():
         t0 = time.monotonic()
         code = console.run_console(channel, stdin_fd=term_slave, stdout_fd=w_out, stderr=err)
         took = time.monotonic() - t0
-        assert termios.tcgetattr(term_slave) == saved
+        assert tty_attrs_as_set(termios.tcgetattr(term_slave)) == tty_attrs_as_set(saved)
     finally:
         for timer in (hung, detach):
             timer.cancel()
