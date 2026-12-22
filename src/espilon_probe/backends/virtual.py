@@ -444,6 +444,12 @@ class VirtualBackend(Backend):
         except socket.timeout:
             raise silent from None
         try:
+            # Nagle off, as on the bridge's side: a console's keys go out as they are typed, not
+            # after the bridge's acknowledgement of the one before.
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        try:
             r = sock.makefile("rb")
             w = sock.makefile("wb")
             wire.send(w, wire.hello(config=self._hello_config(),

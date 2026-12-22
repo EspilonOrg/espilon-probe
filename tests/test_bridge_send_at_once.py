@@ -90,3 +90,17 @@ def test_the_framed_phase_is_served_without_nagle_too():
         server.interrupt()
         t.join(5)
         server.close()
+
+
+def test_the_client_sends_without_nagle_too():
+    """The console's keys, from the client's side of the same connection (the review's nit)."""
+    server, port, t = _serving()
+    b = VirtualBackend(f"tcp://127.0.0.1:{port}")
+    try:
+        b.open()
+        assert _nodelay(b._sock) != 0
+    finally:
+        b.close()
+        server.interrupt()
+        t.join(5)
+        server.close()
