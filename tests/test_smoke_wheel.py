@@ -6,7 +6,9 @@ proves its metadata half on synthetic wheels: a good one passes, and each defect
 """
 
 import importlib.util
+import os
 import pathlib
+import sys
 import tarfile
 import zipfile
 
@@ -119,3 +121,35 @@ def test_an_sdist_without_its_licence_is_red(tmp_path):
 def test_the_expected_version_is_the_source_version():
     import espilon_probe
     assert smoke.source_version() == espilon_probe.__version__
+
+
+def test_a_relative_dist_is_installed_from_the_scratch_directory(tmp_path, monkeypatch):
+    """release.yml calls `smoke_wheel.py --dist dist`, and pip runs in the scratch directory: the
+    1.0.0 release run failed there (`No such file or directory: '/tmp/probe-smoke-.../dist/...'`).
+    The install step is a real child run with the cwd pip gets, which must find the wheel; the
+    venv and the installed-wheel checks are stood in for (they need a real build)."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    _wheel(dist)
+    _sdist(dist)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(tmp_path)
+    real_run, installed = smoke.run, []
+
+    def run(argv, env, cwd, timeout=120, ok=(0,)):
+        assert pathlib.Path(cwd) != tmp_path            # pip never runs where --dist was given
+        if argv[1:3] == ["-m", "venv"]:
+            return None
+        assert argv[1:5] == ["-m", "pip", "install", "--no-index"], argv
+        installed.append(argv[-1])
+        return real_run([sys.executable, "-c", "import os, sys; sys.exit(not os.path.isfile("
+                         "sys.argv[1]))", argv[-1]], env, cwd)
+    monkeypatch.setattr(smoke, "run", run)
+    monkeypatch.setattr(smoke, "check_installed", lambda venv, version, env, work: [])
+    assert smoke.main(["--dist", "dist", "--expect-version", V]) == 0
+    assert installed == [str(dist / f"espilon_probe-{V}-py3-none-any.whl")]
+    monkeypatch.chdir(elsewhere)                         # and from another directory, by ../
+    installed.clear()
+    assert smoke.main(["--dist", os.path.join("..", "dist"), "--expect-version", V]) == 0
+    assert installed == [str(dist / f"espilon_probe-{V}-py3-none-any.whl")]
