@@ -51,16 +51,10 @@ No options.
 a prompt that keeps the lab between commands: connect once, then `read 0x0003` (needs a terminal)
 
 Each line is a command of this reference without `probe`. See
-[the shell for a lab](../../getting-started/demo.md#the-shell-for-a-lab).
+[the shell](../../getting-started/shell.md).
 
 ```text { .esp-synopsis .no-copy }
 probe shell [ADDRESS]
-```
-
-Example:
-
-```console
-$ probe shell
 ```
 
 | Option | Argument | Default | Description |

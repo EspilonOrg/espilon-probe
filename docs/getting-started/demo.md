@@ -97,48 +97,6 @@ looking, without opening anything. You pick a number, it scans, you pick a devic
 `probe use` file only when you answer `y` to its save prompt. `0` quits, `b` goes back. It needs
 an interactive terminal; in a script or a pipe, use the commands.
 
-## The shell for a lab
-
-```console
-$ probe shell
-```
-
-`probe shell` keeps the address of your lab between commands. Start the lab, then paste the line
-its page gives you, `export ESP_PROBE=...` or the PowerShell one. When `ESP_PROBE` is already set,
-it connects on its own.
-
-```text
-probe> export ESP_PROBE=tcp://espilon.net:PORT
-connected to espilon.net:PORT: ble 'demo-door-lock'
-commands: info scan ls read write   (help for more)
-probe(espilon.net:PORT)> read 0x0003
-locked
-probe(espilon.net:PORT)> cli
-probe --target tcp://espilon.net:PORT gatt read 0x0003
-```
-
-- The commands are those of the command line, without `probe`. Those of the lab's own protocol lose
-  their group too: `read` is `gatt read` on a BLE lab and `uart read` on a UART one. The full form
-  works as well, so a line copied from a course can be pasted as it is.
-- `help` lists what this lab can do, and `cli` shows the last command as you would type it outside.
-- On a UART lab, `send led on` needs no quotes: the text goes out as you typed it, quotes and
-  backslashes included. Start it with a quote (`send "a # b"`) for a text that holds a lone `#` or
-  `|`. `baud 9600` changes the line rate for the commands that follow: that is how you look for
-  the right one.
-- `name 0x0013 secret` gives a name to a handle or a UUID of a BLE lab, or to an ID of a CAN one:
-  then `read secret` works, `ls` shows the name, Tab completes it (not on Windows),
-  and `cli` still prints the real handle. `name` alone lists the names, `name -d secret` forgets
-  one. They last until you leave the prompt, and are back when the same lab restarts.
-- You can take your time: no connection stays open between two commands, and a second terminal can
-  use the lab too.
-- When the lab stops or reaches its time limit, the prompt says `lost`. Start it again on its page
-  and paste the new line: the port changes. When what answers at the old address announces
-  something else (another protocol, name or set of commands), your command is not sent to it. Two
-  labs that announce the same thing look the same: check the address on your lab's page.
-- `disconnect` forgets the lab, it does not stop it: that is done on its page.
-
-It is for labs. For a device on this machine, use the commands with `--backend`.
-
 ## Next
 
 - [The shell](shell.md), coming in 1.1: a prompt that keeps your lab between commands.
