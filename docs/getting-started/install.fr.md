@@ -164,7 +164,7 @@ lancez-la d'abord.
 
 **`uart send` n'affiche rien**, et stderr dit `probe: no reply within 1.0s (slow link: add -t 3; a
 probe uart console attached elsewhere takes the replies)` : l'appareil n'a pas répondu dans le
-délai. Laissez plus de temps à une liaison lente, et détachez (Ctrl-]) une `probe uart console`
+délai. Laissez plus de temps à une liaison lente, et quittez (F12 ou Ctrl-]) une `probe uart console`
 restée ouverte dans un autre terminal : c'est elle qui reçoit les réponses. Sur une vraie carte,
 vérifiez le débit (`--baud`) puis le câblage (le TX de l'adaptateur sur le RX de la cible, et une
 masse commune).
@@ -173,7 +173,8 @@ masse commune).
 $ probe uart send help -t 3
 ```
 
-**Ctrl-] ne détache pas la console, clavier AZERTY.** Sous Linux, `]` se tape avec AltGr+`)` :
+**Quitter la console UART, clavier AZERTY.** Appuyez sur **F12** (depuis probe 1.1.1 ; Fn+F12 sur
+certains portables). Avec une version plus ancienne, c'est Ctrl-], qui change de place. Sous Linux, `]` se tape avec AltGr+`)` :
 la touche de détachement est **Ctrl+AltGr+`)`** (vérifié avec la disposition `fr` de
 libxkbcommon et dans le terminal de GNOME, où Ctrl+`$` envoie un simple `$`). Sous Windows, c'est
 l'inverse : les tables de la disposition française (`kbdfr.dll`) donnent à Ctrl+`$` l'octet de

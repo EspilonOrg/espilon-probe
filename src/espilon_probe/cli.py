@@ -296,8 +296,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="seconds to wait for the first byte, then read until the line has been "
                          "quiet for 0.1 s (default %(default)s; 0 waits only those 0.1 s)")
     uc = us.add_parser("console",
-                       help="an interactive terminal on the line, like screen or picocom. Ctrl-] "
-                            "detaches; Ctrl-C and Ctrl-D go to the device, not to your shell. "
+                       help="an interactive terminal on the line, like screen or picocom. F12 or "
+                            "Ctrl-] leaves it; Ctrl-C and Ctrl-D go to the device, not to your shell. "
                             "Needs a terminal.")
     uc.add_argument("--local-echo", action="store_true",
                     help="also show what you type, for a device that does not echo it (on one "
@@ -1134,11 +1134,10 @@ def _uart_console(b, args) -> int:
     if not sys.stdin.isatty():
         raise ProbeError(console.NO_TTY_MESSAGE)
     target = args.target or caps.meta.get("port") or "target"
-    rate = f", {args.baud} baud" if args.baud is not None else ""
-    banner = f"[probe] attached to {target} (uart{rate}) - escape: Ctrl-]"
     channel = b.stream_open("duplex")
     return console.run_console(channel, local_echo=args.local_echo, eol=args.eol,
-                               replay_buffer=args.replay_buffer, attach_banner=banner)
+                               replay_buffer=args.replay_buffer,
+                               attach_banner=console.banner(target, args.baud))
 
 
 def _uart_read(b, timeout) -> None:

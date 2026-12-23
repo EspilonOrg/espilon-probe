@@ -563,7 +563,7 @@ class Wizard:
         from .core import console
         from .protocols import uart
         while True:
-            acts = [("console", "interactive terminal (detach: Ctrl-])"),
+            acts = [("console", "interactive terminal (to leave: F12 or Ctrl-])"),
                     ("send", "one-shot send-then-read")]
             picked = choose("UART actions:", acts, stdin=self.stdin, stdout=self.stdout,
                             allow_back=True)
@@ -580,10 +580,9 @@ class Wizard:
                 if not sys.stdin.isatty():
                     self.say("  console needs an interactive terminal")
                     continue
-                rate = f", {self.baud} baud" if self.baud is not None else ""
-                banner = f"[probe] attached to {target or 'target'} (uart{rate}) - escape: Ctrl-]"
                 channel = backend.stream_open("duplex")
-                console.run_console(channel, local_echo=False, eol="cr", attach_banner=banner)
+                console.run_console(channel, local_echo=False, eol="cr",
+                                    attach_banner=console.banner(target or "target", self.baud))
             elif picked == "send":
                 text = self.ask("Text to send")
                 self._teach(self._base_argv(choice, target) + ["uart", "send", text])

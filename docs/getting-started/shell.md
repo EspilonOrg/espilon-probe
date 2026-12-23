@@ -60,7 +60,8 @@ welcome>
   (`send "a # b"`) when it holds a lone `#` or `|`.
 - Garbage on the screen means the wrong line rate. `baud 9600` changes it for the commands that
   follow, and `baud` alone shows it.
-- `console` opens the interactive console. Ctrl-] brings you back to the shell.
+- `console` opens the interactive console. F12 (since 1.1.1) or Ctrl-] brings you back to
+  the shell.
 
 ## A BLE lab
 

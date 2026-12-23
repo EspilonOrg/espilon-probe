@@ -201,6 +201,18 @@ def test_keys_reach_the_device_and_ctrl_bracket_detaches_unsent(monkeypatch):
     assert b"\x1d" not in sent and b"not-sent" not in sent
 
 
+def test_f12_detaches_and_the_keys_of_a_french_ctrl_bracket_do_what_windows_gives(monkeypatch):
+    """F12 has no character, only its virtual key. On the French layout Ctrl-$ is 0x1d, and
+    Ctrl-AltGr-) is a plain `]`, which goes to the device."""
+    altgr = 0x0001 | 0x0008
+    rc, sent, _, con = _run(monkeypatch, [(0.2, [key("]", vk=0xDB, state=altgr)]),
+                                          (0.4, [key(vk=0x7B)]), (0.6, "not-sent")])
+    assert rc == 0 and sent == b"]"
+    assert con.modes == {IN: COOKED_IN, OUT: COOKED_OUT}
+    rc, sent, _, _ = _run(monkeypatch, [(0.2, [key("\x1d", vk=0xBA, state=0x0008)])])
+    assert rc == 0 and sent == b""
+
+
 def test_the_console_modes_are_set_for_the_session_and_put_back(monkeypatch):
     rc, _, _, con = _run(monkeypatch, [(0.2, "\x1d")])
     assert rc == 0

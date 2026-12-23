@@ -143,6 +143,10 @@ redirected `probe uart console > capture.log` gets the exact device bytes and no
 
 ### 3.3 Escape sequence
 
+**Since 1.1.1, F12 detaches as well** (`\x1b[24~`, virtual key 0x7B on Windows), and it is named
+first: Ctrl-] sits on another key on layouts where `]` needs AltGr. A learner on Windows had to close
+the window. Three Ctrl-C within 3 s print once, on stderr, how to leave; they still reach the device.
+
 **Decision: `Ctrl-]` (0x1d, GS) detaches. Single keystroke, position-independent, never
 forwarded.**
 
@@ -233,7 +237,7 @@ same verb and would surprise CI. The scriptable path already exists and is named
 
 ### 3.8 Banner (on stderr, never the stream)
 
-- On attach: `[probe] attached to <target> (uart, <baud> baud) - escape: Ctrl-]`
+- On attach: `[probe] attached to <target> (uart, <baud> baud) - to leave: F12 or Ctrl-]`
 - On detach: `[probe] detached`
 - On remote close: `[probe] connection closed`
 
@@ -371,7 +375,7 @@ client-side attach-clean policy, needing no bridge change.
 3. **Attach-clean discards the virtual/boot banner** (it is pre-attach backlog), exactly as `screen`
    shows no history; the banner returns only on a post-attach reset or with `--replay-buffer`.
 4. **In raw mode Ctrl-C (0x03) and Ctrl-D (0x04) are bytes forwarded to the device**, not local
-   signal/EOF. Detach is only Ctrl-] (0x1d). This surprises Ctrl-C-to-quit muscle memory.
+   signal/EOF. Detach is only F12 or Ctrl-] (0x1d). This surprises Ctrl-C-to-quit muscle memory.
 5. **Terminal restore lives in `finally` + SIGTERM/SIGHUP handlers.** An external kill without a
    handler leaves the operator's tty in raw mode (garbled). This is the classic footgun.
 6. **`_stream_buf` (attach-time buffered bytes) is invisible to `select()`.** Consume

@@ -40,7 +40,7 @@ def test_no_example_repeats_its_usage_line():
 
 # The upper-case words a help text may hold: protocol and hardware names, environment variables,
 # eFuse field names. Anything else in capitals is emphasis or jargon (FIRST, SILENT, NOTE, RISK).
-ACRONYMS = {"ATT", "BLE", "CAN", "COM3", "CPU", "DTR", "EEPROM", "ESP32", "I2C", "IDCODE", "IDE",
+ACRONYMS = {"F12", "ATT", "BLE", "CAN", "COM3", "CPU", "DTR", "EEPROM", "ESP32", "I2C", "IDCODE", "IDE",
             "ISM", "JEDEC", "JTAG", "MISO", "MOSI", "RDID", "RD_DIS", "RTS", "SPI", "SSH", "TAP",
             "TCP", "UART", "UTF", "UUID", "SECURE_BOOT_EN", "SPI_BOOT_CRYPT_CNT"}
 JARGON = re.compile(r"\biff\b|client-bounded|-grade\b|send-then-drain|\be\.g\.|omit\b")

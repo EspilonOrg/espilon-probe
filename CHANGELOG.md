@@ -4,6 +4,16 @@ All notable changes to probe. This project adheres to Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `probe uart console`: F12 leaves the console, as Ctrl-] does. It is the same key on every keyboard,
+  while Ctrl-] is Ctrl-`$` on a French Windows one. F12 is no longer sent to the device.
+
+### Changed
+
+- `probe uart console`: the first line says `to leave: F12 or Ctrl-]`, and pressing Ctrl-C three times
+  in a row reminds you once. Ctrl-C still goes to the device.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added

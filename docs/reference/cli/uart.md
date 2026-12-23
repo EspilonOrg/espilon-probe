@@ -55,7 +55,7 @@ $ probe uart read -t 2
 
 ## `probe uart console`
 
-an interactive terminal on the line, like screen or picocom. Ctrl-\] detaches; Ctrl-C and Ctrl-D go to the device, not to your shell. Needs a terminal.
+an interactive terminal on the line, like screen or picocom. F12 or Ctrl-\] leaves it; Ctrl-C and Ctrl-D go to the device, not to your shell. Needs a terminal.
 
 ```text { .esp-synopsis .no-copy }
 probe uart console [--local-echo] [--eol {cr,lf,crlf}] [--replay-buffer]

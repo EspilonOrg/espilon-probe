@@ -106,8 +106,9 @@ after the read is over is not seen by this command.
 $ probe --backend serial --target /dev/ttyUSB0 uart console
 ```
 
-A terminal on the line, like `screen`. Detach with **Ctrl-]**. Ctrl-C and Ctrl-D are sent to the
-device, not to your shell, because a console needs them. Keys go out as a POSIX terminal sends
+A terminal on the line, like `screen`. Leave it with **F12** (since probe 1.1.1) or **Ctrl-]**. Ctrl-C
+and Ctrl-D are sent to the device, not to your shell, because a console needs them; press Ctrl-C
+three times and probe reminds you how to leave. Keys go out as a POSIX terminal sends
 them on every host, Windows included: Backspace is DEL (0x7f), arrows and Home, End, Delete are VT
 sequences, and accented letters are UTF-8. Options:
 
@@ -119,11 +120,13 @@ sequences, and accented letters are UTF-8. Options:
 It needs an interactive terminal; in a script, use `uart send`. Keys typed while it connects are
 kept and go to the device once `[probe] attached` shows, Enter as `--eol` says; keys typed before
 probe is up (in your shell, and in the first fraction of a second after Enter) were meant for your
-shell and are dropped. Ctrl-] detaches from the moment `[probe] attached` shows, even while a
+shell and are dropped. F12 and Ctrl-] detach from the moment `[probe] attached` shows, even while a
 device that never stops talking (a boot loop) floods the line, which is shown live after at most
 2 s. While probe is still connecting, Ctrl-C stops it.
 
-**Ctrl-] on a French AZERTY keyboard.** `]` is AltGr+`)` there, so under Linux the detach key is
+F12 is never sent to the device. A laptop may need Fn+F12.
+
+**Ctrl-] on a French AZERTY keyboard.** F12 is the same key on every keyboard; Ctrl-] is not. `]` is AltGr+`)` there, so under Linux the detach key is
 **Ctrl+AltGr+`)`**: that is what the `fr` layout of the X keyboard tables gives, checked with
 libxkbcommon and in the terminal widget of GNOME Terminal, where Ctrl+`$` sends a plain `$` and
 does not detach. Under Windows it is the other way round: the French layout's own tables
@@ -143,7 +146,7 @@ a probe uart console attached elsewhere takes the replies)`, and the exit status
 silent line is not an error. In order:
 
 - a slow link or a slow device: give it longer, `probe uart send help -t 3`;
-- a `probe uart console` still open in another terminal receives the answers: detach it (Ctrl-]);
+- a `probe uart console` still open in another terminal receives the answers: leave it (F12 or Ctrl-]);
 - on a real board: the line rate (`--baud`), then the wiring (the adapter's TX to the target's
   RX, and a common GND);
 - with `-t 0` the answer is waited for 0.1 s only: a slower one is printed by the next `uart read`

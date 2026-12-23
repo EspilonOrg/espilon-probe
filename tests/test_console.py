@@ -256,6 +256,55 @@ def test_escape_detaches_and_is_not_forwarded():
     assert res["code"] == 0
 
 
+def test_f12_detaches_and_is_not_forwarded():
+    """A layout where `]` needs AltGr has Ctrl-] on another key; F12 is the same key on all."""
+    res = _drive(script=[b"ab\x1b[24~cd"], escape=False)
+    assert res["received"] == b"ab"
+    assert res["code"] == 0 and res["termios_restored"]
+
+
+def test_the_first_detach_key_wins_and_other_function_keys_go_out():
+    assert _drive(script=[b"a\x1db\x1b[24~"], escape=False)["received"] == b"a"
+    assert _drive(script=[b"a\x1b[24~b\x1d"], escape=False)["received"] == b"a"
+    others = b"\x1b[23~\x1b[24;2~\x1b"                        # F11, Shift-F12, a lone Escape
+    assert _drive(script=[others])["received"] == others
+
+
+def test_f12_typed_while_connecting_or_during_the_clean_up_detaches():
+    res = _drive(script=[], escape=False, typed_before=b"\x1b[24~")
+    assert res["code"] == 0 and res["received"] == b""
+    res = _drive(script=[b"\x1b[24~"], escape=False, chatty=True)
+    assert res["code"] == 0 and res["received"] == b""
+
+
+def test_the_attach_line_says_how_to_leave():
+    assert console.banner("COM3", 57600) == (
+        "[probe] attached to COM3 (uart, 57600 baud) - to leave: F12 or Ctrl-]")
+    assert "(uart) -" in console.banner("COM3", None)
+
+
+def test_pressing_ctrl_c_again_and_again_says_once_how_to_leave():
+    """Ctrl-C belongs to the device, so it still goes there, every time."""
+    hint = b"To leave: F12 or Ctrl-]"
+    res = _drive(script=[b"\x03"] * 8, echo=False, stderr_to_stdout=True)
+    assert res["received"] == b"\x03" * 8
+    assert res["stdout"].count(hint) == 1
+    res = _drive(script=[b"\x03", b"\x03"], echo=False, stderr_to_stdout=True)
+    assert hint not in res["stdout"]
+
+
+def test_ctrl_c_pressed_now_and_then_says_nothing(monkeypatch):
+    import io
+    now = [0.0]
+    monkeypatch.setattr(console.time, "monotonic", lambda: now[0])
+    err = io.StringIO()
+    hint = console._LeaveHint(err)
+    for _ in range(6):
+        hint.saw(b"\x03")
+        now[0] += 2.0
+    assert err.getvalue() == ""
+
+
 def test_local_echo_off_does_not_double_on_an_echoing_device():
     res = _drive(script=[b"x"], echo=True, local_echo=False)
     assert res["received"] == b"x"

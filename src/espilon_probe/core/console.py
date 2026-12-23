@@ -7,7 +7,7 @@ knowledge, so any `shape == "stream"` protocol reuses it by wiring a CLI verb to
 
 The load-bearing correctness points (docs/design/uart-console.md sections 3-4):
   - full `tty.setraw` on OUR stdin, so Ctrl-C (0x03) / Ctrl-D (0x04) / Ctrl-\\ reach the DEVICE as
-    bytes, not local signals; detach is ONLY Ctrl-] (0x1d), a single keystroke never forwarded;
+    bytes, not local signals; only F12 and Ctrl-] (0x1d) detach, and neither is ever forwarded;
   - device output is written to stdout VERBATIM (a raw pipe; we never rewrite what the device
     emits). The only permitted input rewrite is `--eol` (Enter mapping), on the INPUT path only;
   - the terminal is restored (TCSADRAIN) in a `finally` on EVERY exit path, and SIGTERM/SIGHUP
@@ -29,7 +29,7 @@ The load-bearing correctness points (docs/design/uart-console.md sections 3-4):
 On Windows the same loop runs on the Windows console instead of a tty (_WindowsTerminal): the
 console modes stand for termios (Ctrl-C processing, line editing and echo off; VT output and the
 UTF-8 code page on), the console input records for the select() on stdin that Windows lacks, and
-the arrow and editing keys go out as the VT sequences a POSIX terminal sends. Ctrl-] detaches.
+the arrow and editing keys go out as the VT sequences a POSIX terminal sends. F12 and Ctrl-] detach.
 """
 
 from __future__ import annotations
@@ -44,10 +44,19 @@ from . import platforms
 from .backend import UART_READ_DRAIN_CAP, UART_READ_IDLE_GAP
 from .errors import ProbeError
 
-# Ctrl-] (GS): the single detach keystroke. Telnet convention, position-independent, and a byte
-# effectively never sent to a UART device on purpose. Deliberately NOT screen/picocom's Ctrl-A,
-# which is beginning-of-line in every readline shell you would want to drive on the target.
+# Ctrl-] (GS): the telnet convention, and a byte effectively never sent to a UART device on purpose.
+# Deliberately NOT screen/picocom's Ctrl-A, which is beginning-of-line in every readline shell you
+# would want to drive on the target.
 ESCAPE = 0x1d
+# F12 detaches too: on a layout where `]` needs AltGr, Ctrl-] is another key (Ctrl-$ on a French
+# Windows keyboard), and somebody who does not know which one is locked in. F12 is F12 on all of
+# them. This is what xterm and its descendants, the Linux console and tmux send for it.
+F12 = b"\x1b[24~"
+LEAVE_KEYS = "F12 or Ctrl-]"
+# Somebody who wants out presses Ctrl-C, which goes to the device. This many within this many
+# seconds, and the console says once how to leave.
+_CTRL_C = 0x03
+_HINT_AFTER, _HINT_WITHIN = 3, 3.0
 
 # One line: the CLI renders every failure through safe_text, which writes a newline as a visible
 # `\x0a` (a message may carry target text, and no raw control byte reaches the terminal).
@@ -69,6 +78,41 @@ def _map_eol(data: bytes, eol: str) -> bytes:
     if eol == "crlf":
         return data.replace(b"\r", b"\r\n")
     return data
+
+
+def banner(target: str, baud: int | None) -> str:
+    """The line shown on attach: where the keys go now, and how to get out."""
+    rate = f", {baud} baud" if baud is not None else ""
+    return f"[probe] attached to {target} (uart{rate}) - to leave: {LEAVE_KEYS}"
+
+
+def _leave_at(keys: bytes) -> int:
+    """Where the first detach key starts in `keys`, -1 without one. An F12 cut between two reads is
+    not seen and goes to the device: the next press detaches."""
+    found = [i for i in (keys.find(ESCAPE), keys.find(F12)) if i != -1]
+    return min(found, default=-1)
+
+
+class _LeaveHint:
+    """Says once, on stderr, how to leave, to somebody who keeps pressing Ctrl-C."""
+
+    def __init__(self, stderr):
+        self._stderr = stderr
+        self._presses: list[float] = []
+        self._said = False
+
+    def saw(self, keys: bytes) -> None:
+        if self._said or _CTRL_C not in keys:
+            return
+        now = time.monotonic()
+        self._presses = [t for t in self._presses if now - t <= _HINT_WITHIN]
+        self._presses += [now] * keys.count(_CTRL_C)
+        if len(self._presses) >= _HINT_AFTER:
+            self._said = True
+            end = _line_end(self._stderr)
+            self._stderr.write(f"{end}[probe] Ctrl-C goes to the device. "
+                               f"To leave: {LEAVE_KEYS}{end}")
+            self._stderr.flush()
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -102,7 +146,7 @@ def _attach_clean(channel, stdout_fd: int, replay_buffer: bool, keys=None) -> tu
     the rest is shown live. With `replay_buffer` all it received is printed, the receive that
     crossed the byte bound included: a byte taken off the line here is either printed or, without
     --replay-buffer, dropped on purpose, never lost between the two. `keys()`, read between two receives, returns what was typed (b"" for nothing, None
-    at the end of input). Returns (the keys typed meanwhile, True if one was Ctrl-] or the input
+    at the end of input). Returns (the keys typed meanwhile, True if one detaches or the input
     ended): the caller forwards the keys, then detaches or goes live."""
     captured = bytearray(channel.take_backlog())
     typed = bytearray()
@@ -114,7 +158,7 @@ def _attach_clean(channel, stdout_fd: int, replay_buffer: bool, keys=None) -> tu
             if k is None:
                 detach = True
                 break
-            idx = k.find(ESCAPE)
+            idx = _leave_at(k)
             if idx != -1:
                 typed += k[:idx]
                 detach = True
@@ -139,8 +183,9 @@ def _attach_clean(channel, stdout_fd: int, replay_buffer: bool, keys=None) -> tu
     return bytes(typed), detach
 
 
-def _pump(channel, stdin_fd: int, stdout_fd: int, local_echo: bool, eol: str) -> str:
-    """The live select loop. Returns "detach" (Ctrl-] or stdin EOF) or "remote" (channel EOF)."""
+def _pump(channel, stdin_fd: int, stdout_fd: int, local_echo: bool, eol: str,
+          hint: _LeaveHint) -> str:
+    """The live select loop. Returns "detach" (a detach key or stdin EOF) or "remote" (channel EOF)."""
     chan_fd = channel.fileno()
     while True:
         try:
@@ -152,13 +197,14 @@ def _pump(channel, stdin_fd: int, stdout_fd: int, local_echo: bool, eol: str) ->
                 data = os.read(stdin_fd, 65536)
                 if data == b"":
                     return "detach"     # stdin EOF (controlling terminal vanished): clean detach
-                idx = data.find(ESCAPE)
+                idx = _leave_at(data)
                 if idx != -1:
                     # Forward everything BEFORE the escape, then detach: the escape byte and every
                     # byte after it in this read is consumed by the client and never sent.
                     _forward(channel, data[:idx], stdout_fd, local_echo, eol)
                     return "detach"
                 _forward(channel, data, stdout_fd, local_echo, eol)
+                hint.saw(data)
             elif fd == chan_fd:
                 data = channel.recv()
                 if data == b"":
@@ -221,8 +267,9 @@ class _PosixTerminal:
         data = os.read(self._fd, 65536)
         return data if data else None
 
-    def pump(self, channel, stdout_fd: int, local_echo: bool, eol: str) -> str:
-        return _pump(channel, self._fd, stdout_fd, local_echo, eol)
+    def pump(self, channel, stdout_fd: int, local_echo: bool, eol: str,
+             hint: _LeaveHint) -> str:
+        return _pump(channel, self._fd, stdout_fd, local_echo, eol, hint)
 
 
 # wincon.h console modes and handles, and the Windows console's code page for UTF-8.
@@ -246,10 +293,11 @@ _VK_MENU = 0x12                             # Alt: an Alt+numpad character arriv
 _VK_BACK = 0x08
 _BS, _DEL = 0x08, 0x7F
 # The keys with no character a shell on the device understands, as the VT sequences a POSIX
-# terminal sends for them. Any other (F1..F12, Shift alone, ...) is dropped, never sent.
+# terminal sends for them. Any other (F1..F11, Shift alone, ...) is dropped, never sent.
 _VK_SEQUENCES = {0x26: "\x1b[A", 0x28: "\x1b[B", 0x27: "\x1b[C", 0x25: "\x1b[D",  # arrows
                  0x24: "\x1b[H", 0x23: "\x1b[F", 0x2D: "\x1b[2~", 0x2E: "\x1b[3~",  # home end ins del
-                 0x21: "\x1b[5~", 0x22: "\x1b[6~"}                               # page up/down
+                 0x21: "\x1b[5~", 0x22: "\x1b[6~",                               # page up/down
+                 0x7B: F12.decode()}                                             # detaches here
 _INPUT_BATCH = 64
 
 
@@ -408,7 +456,8 @@ class _WindowsTerminal:
     def keys(self) -> bytes:
         return self.read_keys()
 
-    def pump(self, channel, stdout_fd: int, local_echo: bool, eol: str) -> str:
+    def pump(self, channel, stdout_fd: int, local_echo: bool, eol: str,
+             hint: _LeaveHint) -> str:
         """The Windows live loop: select() on the channel (a socket, which Windows select takes)
         for at most _KEY_POLL, then the keyboard. Same forwarding, detach and output as _pump."""
         chan_fd = channel.fileno()
@@ -424,11 +473,12 @@ class _WindowsTerminal:
                 _write_all(stdout_fd, data)     # device output is written VERBATIM
             keys = self.read_keys()
             if keys:
-                idx = keys.find(ESCAPE)
+                idx = _leave_at(keys)
                 if idx != -1:
                     _forward(channel, keys[:idx], stdout_fd, local_echo, eol)
                     return "detach"
                 _forward(channel, keys, stdout_fd, local_echo, eol)
+                hint.saw(keys)
 
 
 def drop_type_ahead(stdin_fd: int = 0) -> None:
@@ -475,7 +525,7 @@ def run_console(channel, *, stdin_fd: int = 0, stdout_fd: int = 1, stderr=None,
                 attach_banner: str | None = None) -> int:
     """Run the interactive console on `channel` until detach / remote close / external kill.
 
-    Returns 0 on an operator-initiated detach (Ctrl-]) or stdin EOF, and nonzero on a remote close
+    Returns 0 on an operator-initiated detach (F12, Ctrl-]) or stdin EOF, and nonzero on a remote close
     or an external SIGTERM/SIGHUP/SIGBREAK (all distinct from a clean detach). Refuses a non-tty
     stdin up front (clean error, no silent line-buffered fallback). The terminal is restored on
     EVERY path. A POSIX tty or a Windows console (_PosixTerminal, _WindowsTerminal).
@@ -525,7 +575,7 @@ def run_console(channel, *, stdin_fd: int = 0, stdout_fd: int = 1, stderr=None,
             stderr.write(attach_banner + _line_end(stderr))
             stderr.flush()
         typed = term.type_ahead()
-        idx = typed.find(ESCAPE)
+        idx = _leave_at(typed)
         detach = idx != -1
         if detach:
             typed = typed[:idx]
@@ -533,7 +583,12 @@ def run_console(channel, *, stdin_fd: int = 0, stdout_fd: int = 1, stderr=None,
             more, detach = _attach_clean(channel, stdout_fd, replay_buffer, term.keys)
             typed += more
         _forward(channel, typed, stdout_fd, local_echo, eol)
-        outcome = "detach" if detach else term.pump(channel, stdout_fd, local_echo, eol)
+        if detach:
+            outcome = "detach"
+        else:
+            hint = _LeaveHint(stderr)
+            hint.saw(typed)
+            outcome = term.pump(channel, stdout_fd, local_echo, eol, hint)
     except _ConsoleInterrupt:
         outcome = "signal"
     except ConnectionError:

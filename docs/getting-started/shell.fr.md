@@ -66,7 +66,8 @@ welcome>
   (`send "a # b"`) quand il contient un `#` ou un `|` isolé.
 - Des caractères illisibles signalent un mauvais débit. `baud 9600` le change pour les commandes
   suivantes, et `baud` seul l'affiche.
-- `console` ouvre la console interactive. Ctrl-] vous ramène au shell.
+- `console` ouvre la console interactive. F12 (depuis la 1.1.1) ou Ctrl-] vous ramène au
+  shell.
 
 ## Un lab BLE {#a-ble-lab}
 

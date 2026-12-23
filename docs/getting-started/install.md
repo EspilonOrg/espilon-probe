@@ -156,7 +156,7 @@ one its panel shows; start it and copy the port again. With a target of your own
 **`uart send` prints nothing**, and stderr says `probe: no reply within 1.0s (slow link: add -t 3;
 a probe uart console attached elsewhere takes the replies)`: the device did not answer within the
 wait. Give a slow link longer, and detach a `probe uart console` left open in another terminal
-(Ctrl-]): it takes the answers. On a real board, check the line rate and the wiring. More on the
+(F12 or Ctrl-]): it takes the answers. On a real board, check the line rate and the wiring. More on the
 [UART page](../protocols/uart.md#troubleshooting).
 
 ```console
