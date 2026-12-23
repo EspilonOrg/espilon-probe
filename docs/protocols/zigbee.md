@@ -33,7 +33,7 @@ and an ApiMote or a CC2531.
 |---|---|
 | Shape | `packet` |
 | Verbs | `scan`, `sniff`, `inject`, `replay` |
-| Real backend | none in 1.0: virtual targets only (`killerbee` is on the [Roadmap](../roadmap.md)) |
+| Real backend | none in 1.1: virtual targets only (`killerbee` is on the [Roadmap](../roadmap.md)) |
 | Capture link type | 195, `LINKTYPE_IEEE802_15_4_WITHFCS`, dissected by tshark and Wireshark |
 | Reference | [core verbs](../reference/cli/core.md) |
 

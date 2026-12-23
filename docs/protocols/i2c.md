@@ -19,7 +19,7 @@ This is what you do with `i2cdetect`, `i2cget`, `i2cset` and `i2cdump`, or a Bus
 |---|---|
 | Shape | `transaction` |
 | Verbs | `scan`, `i2c` (`scan`, `read`, `write`, `reg`, `dump`) |
-| Real backend | none in 1.0: virtual targets only (I2C through `ftdi` is planned for 1.1, see the [Roadmap](../roadmap.md)) |
+| Real backend | none yet: virtual targets only (I2C through `ftdi` is planned, see the [Roadmap](../roadmap.md)) |
 | Capture | no sniff: `i2c dump` writes a raw binary image, optionally a transaction pcap |
 | Reference | [`probe i2c`](../reference/cli/i2c.md) |
 

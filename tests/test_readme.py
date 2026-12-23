@@ -164,7 +164,7 @@ def test_the_protocol_table_is_the_client_s_truth():
     ("| `serial` |", "| a serial adapter |", "backend 'a serial adapter'"),
     ("| `serial` |", "| `virtual` |", "real backend"),
     ("| `socketcan` |", "| `kvaser` |", "real backend"),
-    ("| I2C | virtual only; a real backend in 1.1 | not yet | no lab yet |\n", "", "protocols differ"),
+    ("| I2C | virtual only; a real backend later | not yet | no lab yet |\n", "", "protocols differ"),
     ("| not yet | no lab yet |", "| not yet | soon |", "lab"),
     ("lab-can-uds-unlock)", "lab-can-other)", "CAN: lab"),
     ("| validated on vcan, no physical adapter yet |", "| stable |", "status words"),

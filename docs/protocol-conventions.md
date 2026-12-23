@@ -86,7 +86,7 @@ and `uart read` stops after 1 s without a first byte (`-t`) and 8 MiB at most. D
 | 147 | `DLT_USER0` | sub-GHz | raw bytes: [8-byte header](protocols/subghz.md#the-capture-format) + payload |
 | 148 | `DLT_USER1` | SPI transaction log | raw bytes, layout below |
 | 149 | `DLT_USER2` | JTAG transaction log | raw bytes, layout below |
-| 150 | `DLT_USER3` | ESP32 transaction log | reserved; no 1.0 verb writes it |
+| 150 | `DLT_USER3` | ESP32 transaction log | reserved; no verb writes it |
 | 151 | `DLT_USER4` | I2C transaction log | raw bytes, layout below |
 
 `replay` reads the link type of the pcap and refuses one that is not the target's: a Zigbee capture

@@ -15,10 +15,9 @@ search:
 `probe shell` est une invite de commande pour un lab. Vous collez l'adresse du lab une seule fois,
 puis vous tapez des commandes courtes : `read 0x0003` au lieu de `probe gatt read 0x0003`.
 
-!!! warning "Arrive avec probe 1.1"
-    Le shell n'est pas dans la version que `pip install espilon-probe` installe aujourd'hui (1.0) :
-    `probe shell` y est une commande inconnue. Cette page décrit ce qu'apporte la 1.1. D'ici là, tous
-    les labs marchent avec les commandes ordinaires : [Votre première cible](first-target.md).
+!!! note "Il faut probe 1.1"
+    `probe --version` donne votre version. Si `probe shell` est une commande inconnue, lancez
+    `pip install --upgrade espilon-probe`.
 
 ## Se connecter à un lab {#connect-to-a-lab}
 

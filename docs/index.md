@@ -30,7 +30,7 @@ $ tshark -r bus.pcap
 ```
 
 [Real hardware](hardware/index.md#what-runs-on-real-hardware): CAN through `socketcan` (validated
-on vcan); Zigbee and sub-GHz on labs and simulated targets only in 1.0.
+on vcan); Zigbee and sub-GHz on labs and simulated targets only in 1.1.
 
 </div>
 <div class="esp-case" markdown>
@@ -46,7 +46,7 @@ $ probe replay -r fob.pcap
 ```
 
 [Real hardware](hardware/index.md#what-runs-on-real-hardware): CAN through `socketcan`; sub-GHz
-on labs and simulated targets only in 1.0.
+on labs and simulated targets only in 1.1.
 
 </div>
 <div class="esp-case" markdown>
@@ -62,8 +62,8 @@ $ probe spi dump --len 0x1000000 -w flash.bin
 ```
 
 [Real hardware](hardware/index.md#what-runs-on-real-hardware): SPI through `ftdi`, experimental
-(never run on a real chip yet); I2C and JTAG on labs and simulated targets in 1.0, a real backend
-in 1.1.
+(never run on a real chip yet); I2C and JTAG on labs and simulated targets, a real backend
+later.
 
 </div>
 <div class="esp-case" markdown>
@@ -195,7 +195,7 @@ Submit it on the lab page. Then, two next steps:
 welcome>
 ```
 
-Coming in 1.1: [the shell](getting-started/shell.md), a prompt where you paste the lab's address once,
+New in 1.1: [the shell](getting-started/shell.md), a prompt where you paste the lab's address once,
 then type `send led on` or `read 0x0003`.
 
 What each protocol does on real hardware today, and what was validated on it, is on
@@ -206,13 +206,13 @@ What each protocol does on real hardware today, and what was validated on it, is
 | You want to | Read |
 |---|---|
 | Drive your first target | [Your first target](getting-started/first-target.md) |
-| See the prompt for labs coming in 1.1 | [The shell](getting-started/shell.md) |
+| Type less on a lab | [The shell](getting-started/shell.md) |
 | Understand backends, shapes and captures | [Concepts](concepts.md) |
 | Use a real adapter (serial, SocketCAN, BLE, FT232H) | [Real hardware](hardware/index.md) and [Tested hardware](hardware/validation.md) |
 | Put a device on the network for `probe` | [Deploy probe-bridge](server/probe-bridge.md) |
 | Simulate your own device | [Write a target](server/write-a-target.md) |
 | Implement a server in another language | [Wire protocol v1](reference/wire-protocol.md) |
-| Know what is not in 1.0 | [Roadmap](roadmap.md) |
+| Know what is not in 1.1 | [Roadmap](roadmap.md) |
 
 ## What `probe` is not
 

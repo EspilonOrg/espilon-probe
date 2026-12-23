@@ -35,7 +35,7 @@ $ tshark -r bus.pcap
 ```
 
 [Matériel réel](hardware/index.md#what-runs-on-real-hardware) : le CAN par `socketcan` (validé sur
-vcan) ; Zigbee et sub-GHz sur les labs et les cibles simulées seulement en 1.0.
+vcan) ; Zigbee et sub-GHz sur les labs et les cibles simulées seulement en 1.1.
 
 </div>
 <div class="esp-case" markdown>
@@ -51,7 +51,7 @@ $ probe replay -r fob.pcap
 ```
 
 [Matériel réel](hardware/index.md#what-runs-on-real-hardware) : le CAN par `socketcan` ; le
-sub-GHz sur les labs et les cibles simulées seulement en 1.0.
+sub-GHz sur les labs et les cibles simulées seulement en 1.1.
 
 </div>
 <div class="esp-case" markdown>
@@ -67,8 +67,8 @@ $ probe spi dump --len 0x1000000 -w flash.bin
 ```
 
 [Matériel réel](hardware/index.md#what-runs-on-real-hardware) : le SPI par `ftdi`, expérimental
-(jamais lancé sur une vraie puce) ; l'I2C et le JTAG sur les labs et les cibles simulées en 1.0, un
-backend réel en 1.1.
+(jamais lancé sur une vraie puce) ; l'I2C et le JTAG sur les labs et les cibles simulées, un
+backend réel plus tard.
 
 </div>
 <div class="esp-case" markdown>
@@ -205,7 +205,7 @@ Submit it on the lab page. Then, two next steps:
 welcome>
 ```
 
-Arrive avec la 1.1 : [le shell](getting-started/shell.md), une invite où vous collez l'adresse du lab
+Nouveau en 1.1 : [le shell](getting-started/shell.md), une invite où vous collez l'adresse du lab
 une seule fois, puis tapez `send led on` ou `read 0x0003`.
 
 Ce que chaque protocole fait aujourd'hui sur du vrai matériel, et ce qui y a été validé, est sur la
@@ -216,13 +216,13 @@ page [Matériel réel](hardware/index.md#what-runs-on-real-hardware) (en anglais
 | Vous voulez | Lisez |
 |---|---|
 | Piloter votre première cible | [Votre première cible](getting-started/first-target.md) |
-| Voir l'invite pour les labs qui arrive en 1.1 | [Le shell](getting-started/shell.md) |
+| Taper moins sur un lab | [Le shell](getting-started/shell.md) |
 | Comprendre les backends, les formes et les captures | [Concepts](concepts.md) (en anglais) |
 | Utiliser un vrai adaptateur (série, SocketCAN, BLE, FT232H) | [Matériel réel](hardware/index.md) et [Matériel testé](hardware/validation.md) (en anglais) |
 | Mettre un appareil sur le réseau pour `probe` | [Déployer probe-bridge](server/probe-bridge.md) (en anglais) |
 | Simuler votre propre appareil | [Écrire une cible](server/write-a-target.md) (en anglais) |
 | Écrire un serveur dans un autre langage | [Protocole réseau v1](reference/wire-protocol.md) (en anglais) |
-| Savoir ce qui n'est pas dans la 1.0 | [Feuille de route](roadmap.md) (en anglais) |
+| Savoir ce qui n'est pas dans la 1.1 | [Feuille de route](roadmap.md) (en anglais) |
 
 ## Ce que `probe` n'est pas {#what-probe-is-not}
 

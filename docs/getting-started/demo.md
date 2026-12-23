@@ -17,7 +17,7 @@ $ probe demo
 
 ## What it runs, step by step
 
-The output below is from `espilon-probe 1.0.0`. The loopback port changes on every run.
+The output below is from `espilon-probe 1.1.0`. The loopback port changes on every run.
 
 ```text
 probe demo - a zero-setup tour against a bundled toy target (no hardware needed).
@@ -99,7 +99,7 @@ an interactive terminal; in a script or a pipe, use the commands.
 
 ## Next
 
-- [The shell](shell.md), coming in 1.1: a prompt that keeps your lab between commands.
+- [The shell](shell.md): a prompt that keeps your lab between commands.
 - [Your first target](first-target.md): run the same toy as a separate process and point `probe`
   at it, as you will at a lab or a device.
 - [CLI reference](../reference/cli/index.md): every verb and option.

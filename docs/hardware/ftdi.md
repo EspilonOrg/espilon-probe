@@ -83,7 +83,7 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="0403", ATTR{idProduct}=="6014", GROUP="plugde
 Hold /WP (pin 3) and /HOLD (pin 7) high (tie them to VCC). On an ESP32 board the chip shares the
 bus with the SoC: keep the SoC in reset while you read, or the two masters fight.
 
-## Coming in 1.1
+## Coming later
 
 I2C through the same adapter, and the write path once the read path has passed a hardware
 validation. See the [Roadmap](../roadmap.md).

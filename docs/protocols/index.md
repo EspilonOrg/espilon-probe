@@ -1,5 +1,5 @@
 ---
-description: "The protocols probe drives, with their shape, their verbs and their real backend in 1.0, one page each."
+description: "The protocols probe drives, with their shape, their verbs and their real backend in 1.1, one page each."
 search_fr: protocoles, bus matériels, radio
 search:
   boost: 3
@@ -12,7 +12,7 @@ backend, and the commands of the tools you know it replaces. Every option of eve
 [CLI reference](../reference/cli/index.md); the rules they all share are in
 [Protocol conventions](../protocol-conventions.md).
 
-| Protocol | Shape | Verbs | Real backend in 1.0 |
+| Protocol | Shape | Verbs | Real backend in 1.1 |
 |---|---|---|---|
 | [BLE](ble.md) | `transaction` through `hci`, `packet` with `op` on a virtual lab | `scan`, `gatt` | `hci` |
 | [CAN](can.md) | `packet` | `scan`, `sniff`, `inject`, `replay` (`probe can` is shorthand over them) | `socketcan` |

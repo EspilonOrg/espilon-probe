@@ -102,7 +102,7 @@ Dans un second terminal, dites à `probe` où est la cible. `ESP_PROBE` est l'ad
 ```console
 $ export ESP_PROBE=tcp://127.0.0.1:41000
 $ probe info
-backend: virtual   protocol: ble   shape: transaction   verbs: scan,gatt   server: probe-bridge/1.0.0
+backend: virtual   protocol: ble   shape: transaction   verbs: scan,gatt   server: probe-bridge/1.1.0
 meta: peripheral=demo-door-lock
 ```
 
@@ -162,7 +162,7 @@ Il porte un battement de cœur sur l'identifiant `0x100` toutes les 100 ms et le
 ```console
 $ export ESP_PROBE=tcp://127.0.0.1:41001
 $ probe info
-backend: virtual   protocol: can   shape: packet   verbs: scan,sniff,inject,replay,can   server: probe-bridge/1.0.0
+backend: virtual   protocol: can   shape: packet   verbs: scan,sniff,inject,replay,can   server: probe-bridge/1.1.0
 meta: bus=toy
 $ probe scan
 id
@@ -223,7 +223,7 @@ trace Python derrière un échec, pour un rapport de bug.
 
 ## Et ensuite {#next}
 
-- Taper moins sur un lab, à partir de la 1.1 : [Le shell](shell.md).
+- Taper moins sur un lab : [Le shell](shell.md).
 - Utiliser un vrai adaptateur : [Matériel réel](../hardware/index.md) (en anglais).
 - Mettre un appareil sur le réseau : [Déployer probe-bridge](../server/probe-bridge.md) (en anglais).
 - Écrire votre propre cible, et vérifier avec `wirecheck` qu'elle parle le protocole :

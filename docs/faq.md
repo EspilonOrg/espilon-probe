@@ -90,8 +90,8 @@ the code for the `virtual` and `serial` backends is there. Tested on Python 3.10
 
 ## `probe shell` is an unknown command
 
-The [shell](getting-started/shell.md) comes with probe 1.1. `probe --version` says which one you have;
-once 1.1 is out, `pip install --upgrade espilon-probe` brings it. Every lab works without it.
+The [shell](getting-started/shell.md) came with probe 1.1. `probe --version` says which one you have, and
+`pip install --upgrade espilon-probe` brings the newest. Every lab works without it.
 
 ## My command hangs, or fails with a timeout
 

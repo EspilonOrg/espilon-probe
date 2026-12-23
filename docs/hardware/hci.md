@@ -73,7 +73,7 @@ probe: op 'gatt.enum' failed: no advertising BLE peripheral named 'absent-xyz' f
 
 ## Known limits
 
-- `probe` uses BlueZ's default adapter (usually `hci0`); there is no adapter selection in 1.0.
+- `probe` uses BlueZ's default adapter (usually `hci0`); there is no adapter selection yet.
 - GATT only: `sniff`, `inject` and `replay` are refused on `hci`. Sniffing BLE needs a dedicated
   sniffer and is on the [Roadmap](../roadmap.md).
 - `gatt enum` lists every characteristic, including the standard ones (Service Changed and

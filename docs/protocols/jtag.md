@@ -34,7 +34,7 @@ write memory and registers, dump a memory range. This is what you do with OpenOC
 |---|---|
 | Shape | `transaction` |
 | Verbs | `scan`, `jtag` (`scan-chain`, `idcode`, `halt`, `resume`, `read`, `write`, `reg`, `dump`) |
-| Real backend | none in 1.0: virtual targets only (`openocd` is planned for 1.1, see the [Roadmap](../roadmap.md)) |
+| Real backend | none yet: virtual targets only (`openocd` is planned, see the [Roadmap](../roadmap.md)) |
 | Capture | no sniff: `jtag dump` writes a raw binary image, optionally a transaction pcap |
 | Reference | [`probe jtag`](../reference/cli/jtag.md) |
 

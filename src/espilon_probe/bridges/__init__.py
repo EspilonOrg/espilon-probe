@@ -189,7 +189,7 @@ def serve(medium: Medium, host: str = "127.0.0.1", port: int = 0, *, allow_remot
     `accept()` error that is not the one connection's (EMFILE, ENFILE), is raised as that OSError,
     after `close()`. A connection reset while it waited is skipped. In a process that holds more
     than 1023 descriptors, the stream pump, the console and the serial medium still wait with
-    select(), which takes descriptors below 1024 only (planned for 1.0.2)."""
+    select(), which takes descriptors below 1024 only (planned)."""
     shape = getattr(medium, "shape", None)
     if not isinstance(shape, str) or shape not in _SHAPE_METHODS:
         raise TypeError(f"medium.shape must be one of: {', '.join(wire.SHAPES)}")

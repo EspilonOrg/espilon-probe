@@ -28,8 +28,8 @@ The same commands drive an Espilon lab, a simulated target and real hardware: on
 | CAN | validated on vcan, no physical adapter yet | `socketcan` | [CAN UDS Security Access](https://learn.espilon.net/learn/labs/lab-can-uds-unlock) |
 | BLE GATT | validated on an ESP32-C6, final pass pending | `hci` | [BLE Smart Lock](https://learn.espilon.net/learn/labs/lab-ble-smart-lock) |
 | SPI flash | experimental: never run on a real chip yet | `ftdi` | [SPI NOR Flash Read-Lock Unlock](https://learn.espilon.net/learn/labs/lab-spi-flash-unlock) |
-| JTAG | virtual only; a real backend in 1.1 | not yet | [JTAG Debug Unlock](https://learn.espilon.net/learn/labs/lab-jtag-debug-unlock) |
-| I2C | virtual only; a real backend in 1.1 | not yet | no lab yet |
+| JTAG | virtual only; a real backend later | not yet | [JTAG Debug Unlock](https://learn.espilon.net/learn/labs/lab-jtag-debug-unlock) |
+| I2C | virtual only; a real backend later | not yet | no lab yet |
 | Zigbee | virtual only; a real backend later in 1.x | not yet | [Zigbee On/Off and Network-Key Recovery](https://learn.espilon.net/learn/labs/lab-zigbee-onoff) |
 | sub-GHz | virtual only; a real backend later in 1.x | not yet | [Sub-GHz Fixed-Code Remote Replay](https://learn.espilon.net/learn/labs/lab-subghz-remote-replay) |
 | ESP32 eFuse and secure boot | virtual only, by design: a real eFuse burn is irreversible | virtual only, by design | [ESP32 Secure Boot Hardening](https://learn.espilon.net/learn/labs/lab-esp32-secure-boot) |
@@ -90,6 +90,8 @@ pairing code 5FA1-8FDF accepted.
 
   flag      ESPILON{...}
 </pre>
+
+In a lab, `probe shell` saves typing: paste the lab's address once, then type `send led on` ([the shell](https://probe.espilon.net/getting-started/shell/)).
 
 The same verbs on a CAN bus: a capture to pcap, read with tshark, then a request and its answer.
 

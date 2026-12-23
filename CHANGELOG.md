@@ -4,6 +4,8 @@ All notable changes to probe. This project adheres to Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+
 ### Added
 
 - `probe shell`: a prompt that keeps the lab between commands. Paste the `ESP_PROBE` line of the lab

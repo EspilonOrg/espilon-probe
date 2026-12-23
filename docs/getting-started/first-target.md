@@ -94,7 +94,7 @@ default `virtual` backend:
 ```console
 $ export ESP_PROBE=tcp://127.0.0.1:41000
 $ probe info
-backend: virtual   protocol: ble   shape: transaction   verbs: scan,gatt   server: probe-bridge/1.0.0
+backend: virtual   protocol: ble   shape: transaction   verbs: scan,gatt   server: probe-bridge/1.1.0
 meta: peripheral=demo-door-lock
 ```
 
@@ -151,7 +151,7 @@ and answers one OBD-II request. In the second terminal:
 ```console
 $ export ESP_PROBE=tcp://127.0.0.1:41001
 $ probe info
-backend: virtual   protocol: can   shape: packet   verbs: scan,sniff,inject,replay,can   server: probe-bridge/1.0.0
+backend: virtual   protocol: can   shape: packet   verbs: scan,sniff,inject,replay,can   server: probe-bridge/1.1.0
 meta: bus=toy
 $ probe scan
 id
@@ -212,7 +212,7 @@ behind a failure, for a bug report.
 
 ## Next
 
-- Type less on a lab, from 1.1 on: [The shell](shell.md).
+- Type less on a lab: [The shell](shell.md).
 - Use a real adapter: [Real hardware](../hardware/index.md).
 - Put a device on the network: [Deploy probe-bridge](../server/probe-bridge.md).
 - Write your own target, and check it speaks the protocol with `wirecheck`:

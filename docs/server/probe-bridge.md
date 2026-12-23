@@ -240,18 +240,18 @@ explicitly. The two example targets take `--listen` and `--allow-remote` for tha
 
 ```dockerfile
 FROM python:3.12-slim
-RUN pip install --no-cache-dir 'espilon-probe==1.0.*'
+RUN pip install --no-cache-dir 'espilon-probe==1.1.*'
 EXPOSE 41000
 CMD ["python", "-m", "espilon_probe.examples.toy_target", "--listen", "0.0.0.0:41000", "--allow-remote"]
 ```
 
 For your own target, `COPY mytarget.py /app/` and run `python /app/mytarget.py` instead.
-`espilon-probe==1.0.*` takes the newest 1.0 release. You can also pin it
-(`espilon-probe==1.0.0`), or copy the wheel file in and install that:
+`espilon-probe==1.1.*` takes the newest 1.1 release. You can also pin it
+(`espilon-probe==1.1.0`), or copy the wheel file in and install that:
 
 ```dockerfile
-COPY espilon_probe-1.0.0-py3-none-any.whl /tmp/
-RUN pip install --no-cache-dir /tmp/espilon_probe-1.0.0-py3-none-any.whl
+COPY espilon_probe-1.1.0-py3-none-any.whl /tmp/
+RUN pip install --no-cache-dir /tmp/espilon_probe-1.1.0-py3-none-any.whl
 ```
 
 ```console

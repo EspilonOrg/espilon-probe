@@ -226,7 +226,7 @@ reset while it waited is skipped, and the server goes on.
 In a process that already holds more than 1023 file descriptors, the server accepts and answers
 the handshake, but a stream session (the pump), the console and the serial medium still wait with
 `select()`, which takes descriptors below 1024 only: a session there ends at once. They move to the
-same wait as the listener in 1.0.2.
+same wait as the listener in a later release.
 
 ## What each verb sends
 

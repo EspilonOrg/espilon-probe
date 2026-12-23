@@ -9,10 +9,9 @@ search:
 `probe shell` is a prompt for a lab. You paste the lab's address once, then you type short commands:
 `read 0x0003` instead of `probe gatt read 0x0003`.
 
-!!! warning "Coming in probe 1.1"
-    The shell is not in the version `pip install espilon-probe` gives you today (1.0): there,
-    `probe shell` is an unknown command. This page describes what 1.1 brings. Until then, every
-    lab works with the ordinary commands: [Your first target](first-target.md).
+!!! note "Needs probe 1.1"
+    `probe --version` says which one you have. If `probe shell` is an unknown command, run
+    `pip install --upgrade espilon-probe`.
 
 ## Connect to a lab
 

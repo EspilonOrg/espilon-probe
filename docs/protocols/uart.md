@@ -32,7 +32,7 @@ console.
     $env:ESP_PROBE="tcp://espilon.net:PORT"
     ```
 
-    From 1.1 on, [the shell](../getting-started/shell.md) keeps the lab between commands: `read`, `send help`, `console`.
+    [The shell](../getting-started/shell.md) keeps the lab between commands: `read`, `send help`, `console`.
 
 | Property | Value |
 |---|---|

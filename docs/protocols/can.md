@@ -29,7 +29,7 @@ A CAN bus: sniff the traffic, send a frame, replay a capture. This is what you d
     $env:ESP_PROBE="tcp://espilon.net:PORT"
     ```
 
-    From 1.1 on, [the shell](../getting-started/shell.md) keeps the lab between commands: `scan`, `send 0x7df 02010c`, `sniff -w bus.pcap`.
+    [The shell](../getting-started/shell.md) keeps the lab between commands: `scan`, `send 0x7df 02010c`, `sniff -w bus.pcap`.
 
 | Property | Value |
 |---|---|

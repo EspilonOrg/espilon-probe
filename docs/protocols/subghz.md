@@ -34,7 +34,7 @@ crafted one. This is what you do with an RTL-SDR and `rtl_433`, a HackRF and URH
 |---|---|
 | Shape | `packet` (radio) |
 | Verbs | `scan`, `sniff`, `inject`, `replay`, `subghz` (`demod`, `bands`) |
-| Real backend | none in 1.0: virtual targets only (`sdr` is on the [Roadmap](../roadmap.md)) |
+| Real backend | none in 1.1: virtual targets only (`sdr` is on the [Roadmap](../roadmap.md)) |
 | Capture link type | 147, `DLT_USER0`, with the 8-byte header below |
 | Reference | [`probe subghz`](../reference/cli/subghz.md), [core verbs](../reference/cli/core.md) |
 

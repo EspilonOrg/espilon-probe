@@ -7,4 +7,4 @@ socketcan, hci, ftdi). See ARCHITECTURE.md.
 version), and `probe --version` prints it.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
