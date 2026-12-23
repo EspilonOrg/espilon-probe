@@ -88,7 +88,7 @@ does not sniff the bus it drives. The exact rules are in the
 
 ```console
 $ probe info
-backend: virtual   protocol: can   shape: packet   verbs: scan,sniff,inject,replay,can   server: probe-bridge/1.1.0
+backend: virtual   protocol: can   shape: packet   verbs: scan,sniff,inject,replay,can   server: probe-bridge/1.1.1
 meta: bus=toy
 ```
 

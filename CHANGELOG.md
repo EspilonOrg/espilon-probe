@@ -4,6 +4,8 @@ All notable changes to probe. This project adheres to Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-23
+
 ### Added
 
 - `probe uart console`: F12 leaves the console, as Ctrl-] does. It is the same key on every keyboard,

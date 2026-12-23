@@ -15,7 +15,7 @@ On Linux or macOS, in a terminal (the same first line the Espilon labs give):
 $ python3 -m venv ~/probe && source ~/probe/bin/activate
 $ pip install espilon-probe
 $ probe --version
-espilon-probe 1.1.0 (wire protocol 1)
+espilon-probe 1.1.1 (wire protocol 1)
 ```
 
 On Windows, in PowerShell (the second line lets this window run the venv's activation script):
@@ -52,7 +52,7 @@ Pin the version with `==`. pip skips a release candidate (a version with `rc` in
 does not match a pre-release.
 
 ```console
-$ pip install espilon-probe==1.1.0
+$ pip install espilon-probe==1.1.1
 $ pip install --pre espilon-probe
 ```
 
@@ -60,8 +60,8 @@ From a wheel file downloaded from a release, check it against the sha256 the rel
 before installing it:
 
 ```console
-$ sha256sum espilon_probe-1.1.0-py3-none-any.whl
-$ pip install './espilon_probe-1.1.0-py3-none-any.whl[hci]'
+$ sha256sum espilon_probe-1.1.1-py3-none-any.whl
+$ pip install './espilon_probe-1.1.1-py3-none-any.whl[hci]'
 ```
 
 ### The example targets
