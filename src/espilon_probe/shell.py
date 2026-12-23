@@ -12,6 +12,9 @@ What it keeps is the address and what answered there (the server and its capabil
 stops frees its port, and another lab can get it: when what answers has changed, the command is not
 sent. Two labs that announce the same thing cannot be told apart, nor can a lab from its own
 restart: the wire carries no instance identity.
+
+A name given with `name` is replaced by what it stands for before the line runs: the command line
+never sees it. Names are kept in memory, for what answered, so they are back when the lab restarts.
 """
 
 from __future__ import annotations
@@ -39,12 +42,22 @@ _MAX_BAUD = 100_000_000
 _GROUPS = {"ble": "gatt", "can": "can", "uart": "uart", "jtag": "jtag", "spi": "spi",
            "i2c": "i2c", "esp": "esp", "subghz": "subghz"}
 _ALIASES = {("gatt", "ls"): "enum"}
+# The commands whose first word is a thing of the lab that `name` can name, and the kind of thing.
+_NAMED = {("gatt", "read"): "a handle or a UUID", ("gatt", "write"): "a handle or a UUID",
+          ("can", "send"): "an arbitration ID"}
+# The listings that show the names, matched on the first column (and the second, a UUID, for BLE).
+_LISTINGS = (("gatt", "enum"), ("scan",))
+_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
+_HEX = re.compile(r"^[0-9A-Fa-f]+$")
+_UUID = re.compile(r"^(?:[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$")
 # Commands of `probe` that make no sense against the lab the prompt holds.
 _NOT_HERE = ("use", "wizard", "demo", "shell", "release")
 _BUILTINS = {
     "connect": "connect to a lab: paste its ESP_PROBE line, or connect tcp://HOST:PORT",
     "disconnect": "forget the lab (the lab itself keeps running)",
     "baud": "UART labs: read and write at this line rate (baud 9600); alone, show it",
+    "name": "BLE and CAN labs: name 0x0013 secret, then read secret; alone, list the names; "
+            "name -d secret forgets one",
     "cli": "show the last command as you would type it outside this prompt",
     "help": "this list; help COMMAND for its options",
     "exit": "leave (Ctrl-D too)",
@@ -92,6 +105,7 @@ class Shell:
         self.lost = False
         self.last: list[str] | None = None  # the last command, as `probe` words, and its rate
         self.last_baud: int | None = None
+        self.named: list[tuple] = []        # (what answered, {name: handle, UUID or ID})
         self.wanted: str | None = None      # the last address given, for a bare `connect`
 
     @staticmethod
@@ -120,7 +134,18 @@ class Shell:
                       + [a for g, a in _ALIASES if g == group])
 
     def _builtins(self) -> list[str]:
-        return [n for n in _BUILTINS if n != "baud" or self.group() == "uart"]
+        return [n for n in _BUILTINS if (n != "baud" or self.group() == "uart")
+                and (n != "name" or self._takes_names())]
+
+    def _takes_names(self) -> bool:
+        return any(g == self.group() for g, _ in _NAMED)
+
+    def names(self) -> dict:
+        """The names given on this lab. Another lab starts with none."""
+        for seen, names in self.named:
+            if seen == self.seen:
+                return names
+        return {}
 
     def core_commands(self) -> list[str]:
         """`info`, and the commands without a group that this lab serves."""
@@ -145,6 +170,26 @@ class Shell:
             rest = [" ".join(rest)]          # `send led on`: the line takes one text, no quotes needed
         return [group, sub, *rest]
 
+    def _with_names(self, words: list[str]) -> list[str]:
+        """`words` with the name of a handle or an ID replaced by it. Only where one is expected:
+        the data of a write is sent as typed, even when it reads like a name."""
+        if tuple(words[:2]) in _NAMED:
+            for i in range(2, len(words)):
+                if not words[i].startswith("-"):
+                    return [*words[:i], self.names().get(words[i], words[i]), *words[i + 1:]]
+        return words
+
+    def completions(self, before: str, text: str) -> list[str]:
+        """What Tab offers for `text`, typed after `before`."""
+        if not before.strip():
+            return [w for w in self.words() if w.startswith(text)]
+        words = before.split()
+        if words[0] == "probe":
+            words = words[1:]
+        if words == ["name", "-d"] or (words and tuple(self.expand(words)) in _NAMED):
+            return sorted(n for n in self.names() if n.startswith(text))
+        return []
+
     # -- running ------------------------------------------------------------------------------
     def _guarded(self, run) -> SystemExit | None:
         """Run through the command line's own error mapping. None when it went well."""
@@ -161,6 +206,33 @@ class Shell:
             done.__context__ = e
             return done
         return None
+
+    def _listed(self, run) -> SystemExit | None:
+        """Run a listing, and add the names to the lines of what they stand for."""
+        import contextlib
+        import io
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                return self._guarded(run)
+        finally:
+            for line in out.getvalue().splitlines():
+                print(line + self._names_of(line.split()[:2]))
+
+    def _names_of(self, columns: list[str]) -> str:
+        if not columns:
+            return ""
+        keys = {self._key(columns[0])} | {self._key(c) for c in columns[1:] if _UUID.match(c)}
+        found = [n for n, value in self.names().items() if self._key(value) in keys]
+        return f"  [{', '.join(found)}]" if found else ""
+
+    @staticmethod
+    def _key(text: str):
+        """`0x0013` and `19` are one handle; a UUID has no case."""
+        try:
+            return int(text, 0)
+        except ValueError:
+            return text.lower()
 
     @staticmethod
     def _say_err(text: str) -> None:
@@ -199,6 +271,11 @@ class Shell:
             self._say_err("probe: --backend, --target, --baud and --spi-hz do not apply here: the "
                           "prompt holds the target (`connect` changes it)")
             return
+        words = self._with_names(words)
+        try:
+            args = self.parser.parse_args(words)
+        except SystemExit:
+            return
         self.last, self.last_baud = words, self.baud
         opened = []
 
@@ -214,7 +291,10 @@ class Shell:
             return self.cli._run(args, cfg, on_open=on_open)
         # The stored defaults are for the devices of this machine: only the scan window applies.
         cfg = {k: v for k, v in self.cfg.items() if k not in ("backend", "target", "baud")}
-        failed = self._guarded(run)
+        if self.names() and (tuple(words[:2]) in _LISTINGS or tuple(words[:1]) in _LISTINGS):
+            failed = self._listed(run)
+        else:
+            failed = self._guarded(run)
         if failed is None or self.lost:
             return
         cause = failed.__context__
@@ -338,6 +418,51 @@ class Shell:
         backend = [] if other == "virtual" else ["--backend", "virtual"]
         print(shlex.join(["probe", *backend, "--target", self.address, *rate, *self.last]))
 
+    def set_name(self, words: list[str]) -> None:
+        if not self._takes_names():
+            self._say_err("probe: name gives a name to a handle of a BLE lab or an ID of a CAN lab"
+                          + ("" if self.seen is None else
+                             f"; this one is {safe_text(self.seen[0], limit=40)}"))
+            return
+        names = self.names()
+        if not words:
+            for name, value in names.items():
+                print(f"  {name:<16} {value}")
+            if not names:
+                print("no name yet: name 0x0013 secret")
+            return
+        if words[0] == "-d" and len(words) == 2:
+            if names.pop(words[1], None) is None:
+                self._say_err(f"probe: no name '{safe_text(words[1], limit=40)}' on this lab")
+            return
+        if len(words) != 2 or words[0].startswith("-"):
+            self._say_err("probe: name takes what to name, then its name, as in: name 0x0013 secret")
+            return
+        value, name = words
+        if self._valued(name) and not self._valued(value):
+            value, name = name, value        # `name secret 0x0013`: only one reading is possible
+        if not self._valued(value):
+            kind = next(k for (g, _), k in _NAMED.items() if g == self.group())
+            self._say_err(f"probe: '{safe_text(value, limit=40)}' is not {kind}")
+            return
+        if not _NAME.match(name) or _HEX.match(name):
+            self._say_err(f"probe: '{safe_text(name, limit=40)}' cannot be a name: a letter, then "
+                          "letters, digits, - or _ (32 at most), and not something that reads as "
+                          "hex, like add or beef")
+            return
+        if not names:
+            names = {}
+            self.named = [(s, n) for s, n in self.named if s != self.seen] + [(self.seen, names)]
+        names[name] = value
+        print(f"{name} is {value}")
+
+    def _valued(self, text: str) -> bool:
+        """Whether `text` is what the command takes: a number, or a UUID on a BLE lab."""
+        try:
+            return int(text, 0) >= 0
+        except ValueError:
+            return self.group() == "gatt" and _UUID.match(text) is not None
+
     def set_baud(self, words: list[str]) -> None:
         if self.group() != "uart":
             self._say_err("probe: baud sets the line rate of a UART lab"
@@ -440,6 +565,8 @@ class Shell:
             self.disconnect()
         elif first == "baud":
             self.set_baud(rest)
+        elif first == "name":
+            self.set_name(rest)
         elif first == "cli":
             self.show_cli()
         elif first in _NOT_HERE:
@@ -491,9 +618,8 @@ def _use_readline(shell: Shell) -> None:
         return
 
     def complete(text: str, state: int):
-        if readline.get_begidx() != 0:
-            return None
-        found = [w + " " for w in shell.words() if w.startswith(text)]
+        before = readline.get_line_buffer()[:readline.get_begidx()]
+        found = [w + " " for w in shell.completions(before, text)]
         return found[state] if state < len(found) else None
     readline.set_completer(complete)
     readline.set_completer_delims(" \t\n")

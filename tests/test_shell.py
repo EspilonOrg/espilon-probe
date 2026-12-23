@@ -427,3 +427,110 @@ def test_connect_alone_tries_the_last_address_again(capsys):
     capsys.readouterr()
     sh.handle("connect")
     assert f"cannot connect to tcp://127.0.0.1:{port}" in capsys.readouterr().err
+
+
+def _named_lab(asked):
+    table = [{"handle": 0x11, "uuid": "e5920000-1b2c-4a9d-8f3e-b1e5c0de1a7c", "props": "read"},
+             {"handle": 0x13, "uuid": "fff2", "props": "write"}]
+
+    def respond(msg):
+        asked.append(msg)
+        if msg.get("verb") == "gatt.enum":
+            return {"t": wire.OP_RESULT, "result": {"characteristics": table}}
+        return {"t": wire.OP_RESULT, "result": {"value": b"locked".hex(), "ok": True}}
+    return serve_mock(BLE, respond)
+
+
+def test_a_name_stands_for_a_handle_or_a_uuid(capsys):
+    asked = []
+    srv, port = _named_lab(asked)
+    try:
+        sh = _connected(port, capsys)
+        for line in ("name 0x11 secret", "name lock FFF2", "name"):
+            sh.handle(line)
+        out = capsys.readouterr().out
+        assert "secret is 0x11" in out and "lock is FFF2" in out
+        sh.handle("read secret")
+        sh.handle("gatt read secret")
+        assert [m["args"]["handle"] for m in asked if m["verb"] == "gatt.read"] == [0x11, 0x11]
+        capsys.readouterr()
+        sh.handle("cli")
+        assert capsys.readouterr().out.endswith("gatt read 0x11\n")
+        sh.handle("ls")
+        got = capsys.readouterr().out.splitlines()
+        assert got[0].endswith("read  [secret]") and got[1].endswith("write  [lock]")
+        assert sh.completions("read ", "s") == ["secret"]
+        assert sh.completions("name -d ", "") == ["lock", "secret"]
+        assert sh.completions("write secret ", "") == []
+        sh.handle("name -d secret")
+        sh.handle("read secret")
+        assert "no characteristic with handle/uuid secret" in capsys.readouterr().err
+    finally:
+        _stop(srv)
+
+
+def test_the_data_of_a_write_is_never_a_name(capsys):
+    asked = []
+    srv, port = _named_lab(asked)
+    try:
+        sh = _connected(port, capsys)
+        sh.handle("name 0x13 lock")
+        sh.handle("write lock lock")
+        assert asked[-1]["args"]["handle"] == 0x13 and asked[-1]["args"]["value"] == "lock"
+        assert sh._with_names(["gatt", "write", "lock", "lock"]) == ["gatt", "write", "0x13", "lock"]
+    finally:
+        _stop(srv)
+
+
+@pytest.mark.parametrize("line", ["name 0x11 beef", "name 0x11 -x", "name 0x11 a.b", "name zz yy",
+                                  "name 0x11", "name 0x11 a b", "name -1 low", "name -d nothing",
+                                  "name 0x11 " + "a" * 40])
+def test_a_bad_name_is_refused(line, capsys):
+    srv, port = _named_lab([])
+    try:
+        sh = _connected(port, capsys)
+        assert sh.handle(line) and not sh.names()
+        assert capsys.readouterr().err.startswith("probe: ")
+    finally:
+        _stop(srv)
+
+
+def test_names_come_back_with_the_lab_and_do_not_follow_to_another(capsys):
+    srv, port = _named_lab([])
+    other, port2 = _ble(caps={**BLE, "meta": {"device": "OTHER"}})
+    try:
+        sh = _connected(port, capsys)
+        sh.handle("name 0x11 secret")
+        sh.handle(f"127.0.0.1:{port2}")
+        assert sh.names() == {}
+        sh.handle("disconnect")
+        sh.handle("name")
+        assert "name gives a name" in capsys.readouterr().err
+        sh.handle(f"127.0.0.1:{port}")
+        assert sh.names() == {"secret": "0x11"}
+    finally:
+        _stop(srv)
+        _stop(other)
+
+
+def test_a_can_id_has_a_name_and_a_uart_lab_has_none(capsys):
+    asked = []
+
+    def respond(msg):
+        asked.append(msg)
+        return {"t": wire.ACK}
+    srv, port = serve_mock({"protocol": "can", "shape": "packet",
+                            "verbs": ["scan", "sniff", "inject"]}, respond)
+    uart, port2 = serve_mock(UART, lambda msg: None)
+    try:
+        sh = _connected(port, capsys)
+        sh.handle("name 0x7E0 ecu")
+        sh.handle("send ecu 0201")
+        sh.handle("cli")
+        got = capsys.readouterr()
+        assert "can send 0x7E0 0201" in got.out and not got.err
+        sh.handle(f"127.0.0.1:{port2}")
+        assert "name" not in sh.words()
+    finally:
+        _stop(srv)
+        _stop(uart)
