@@ -599,3 +599,46 @@ def test_an_empty_value_is_said(capsys):
         assert "0x0099 answered with an empty value" in capsys.readouterr().err
     finally:
         _stop(srv)
+
+
+def test_a_uart_lab_says_its_rate_and_keeps_it_across_disconnect(capsys):
+    srv, port = serve_mock(UART, lambda msg: None)
+    try:
+        sh = shell.Shell({})
+        sh.handle(f"127.0.0.1:{port}")
+        assert "not set" in capsys.readouterr().out
+        sh.handle("baud")
+        assert "38400" in capsys.readouterr().out
+        sh.handle("baud 38400")
+        sh.handle("disconnect")
+        sh.handle(f"127.0.0.1:{port}")
+        assert sh.baud == 38400 and "38400 baud, as before" in capsys.readouterr().out
+        sh.handle("AT+INFO")
+        assert "put send in front" in capsys.readouterr().err
+    finally:
+        _stop(srv)
+
+
+def test_a_rate_on_the_line_is_for_that_line(capsys):
+    captured = {}
+    srv, port = serve_mock(UART, lambda msg: None, captured=captured)
+    try:
+        sh = _connected(port, capsys)
+        sh.handle("probe --baud 38400 info")
+        assert captured["hello"]["config"]["baud"] == 38400 and sh.baud is None
+        capsys.readouterr()
+        sh.handle("cli")
+        assert "--baud 38400 info" in capsys.readouterr().out
+    finally:
+        _stop(srv)
+
+
+def test_a_pipe_is_not_sent_to_the_device_unless_quoted(capsys):
+    srv, port = serve_mock(UART, lambda msg: None)
+    try:
+        sh = _connected(port, capsys)
+        assert sh.expand(["send", "a | b"]) == ["uart", "send", "a | b"]
+        sh.handle("send AT | tee x")
+        assert "no pipe" in capsys.readouterr().err and sh.last is None
+    finally:
+        _stop(srv)

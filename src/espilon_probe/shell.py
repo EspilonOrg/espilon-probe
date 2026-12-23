@@ -131,6 +131,7 @@ class Shell:
         self.seen: tuple | None = None      # what answered there, see _identity
         self.offered: list[str] = []
         self.baud: int | None = None        # UART: the line rate asked for, None for the lab's own
+        self.left: tuple | None = None      # (address, what answered, rate) at `disconnect`
         self.lost = False
         self.last: list[str] | None = None  # the last command, as `probe` words, and its rate
         self.last_baud: int | None = None
@@ -169,7 +170,8 @@ class Shell:
         self._say_err(f"probe: unrecognized arguments: {safe_text(' '.join(extra), limit=120)}")
         if any(w in _REDIRECTS for w in extra):
             self._say_err("This prompt has no pipe and no redirection. Type `cli` after a command "
-                          "to get it for an ordinary terminal.")
+                          "to get it for an ordinary terminal. To send such a character, put the "
+                          "text in quotes.")
         return None
 
     # -- what can be typed --------------------------------------------------------------------
@@ -222,7 +224,7 @@ class Shell:
             return words
         sub = _ALIASES.get((group, first), first)
         if group == "uart" and sub in ("send", "write") and len(rest) > 1 \
-                and not any(w.startswith("-") for w in rest):
+                and not any(w.startswith("-") or w in _REDIRECTS for w in rest):
             rest = [" ".join(rest)]          # `send led on`: the line takes one text, no quotes needed
         return [group, sub, *rest]
 
@@ -447,6 +449,8 @@ class Shell:
                     self._cannot_connect(found, e)
                     return False
                 if time.monotonic() >= deadline:
+                    if waiting:
+                        self._drop_typed()  # typed for a lab that never came
                     self._cannot_connect(found, e)
                     return False
                 if not waiting:
@@ -459,6 +463,8 @@ class Shell:
             if found != self.address or seen != self.seen:
                 self.handles = []
                 self.baud = None            # another lab: its rate is not the last one's
+            if self.address is None and self.left and self.left[:2] == (found, seen):
+                self.baud = self.left[2]    # the same lab again: so is its rate
             self.seen = seen
             verbs = backend.capabilities().verbs
             self.offered = [v for v in verbs if isinstance(v, str)]
@@ -468,7 +474,20 @@ class Shell:
         print(f"connected to {self.where()}: {self._describe(self.seen)}")
         print("commands: " + " ".join(self.core_commands() + self.short_commands())
               + "   (help for more)")
+        if self.group() == "uart":
+            print(f"line rate: {self.baud} baud, as before" if self.baud is not None else
+                  "line rate: not set. If what you read is garbage, try another: baud 9600")
         return True
+
+    @staticmethod
+    def _drop_typed() -> None:
+        try:
+            import termios
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        except (ImportError, OSError, ValueError, AttributeError):
+            pass                            # Windows, or not a terminal
+        except termios.error:
+            pass
 
     @staticmethod
     def _starting(e: Exception) -> bool:
@@ -495,6 +514,7 @@ class Shell:
             print("not connected")
             return
         print(f"left {self.where()} (the lab keeps running: stop it on its page)")
+        self.left = (self.address, self.seen, self.baud)
         self.address = self.seen = self.last = self.baud = self.wanted = None
         self.lost = False
 
@@ -565,7 +585,9 @@ class Shell:
                 self._say_err("probe: baud takes one rate, as in: baud 9600")
                 return
             self.baud = int(text)
-        print("the lab's own line rate" if self.baud is None else f"{self.baud} baud")
+        print("not set: the lab uses its default, which may not be the device's rate. If what you "
+              "read is garbage, try the usual ones: 9600, 19200, 38400, 57600, 115200"
+              if self.baud is None else f"{self.baud} baud")
 
     def help(self, words: list[str]) -> None:
         if words and words[0] in _BUILTINS:
@@ -587,6 +609,8 @@ class Shell:
                 self._row(name, tops.get(name, ""))
             for name in self.short_commands():
                 self._row(name, subs.get(_ALIASES.get((group, name), name), ""))
+        else:
+            print("Not connected: paste the ESP_PROBE line of your lab, then help lists its commands.")
         print("this prompt:")
         for name in self._builtins():
             self._row(name, _BUILTINS[name])
@@ -624,7 +648,9 @@ class Shell:
             hint = f"did you mean {near[0]}?" if near else f"try: {' '.join(self.words())}"
             self._say_err(f"probe: unknown command '{shown}' on this {safe_text(self.seen[0], limit=40)} "
                           f"lab ({hint})")
-            if not near:
+            if self.group() == "uart":
+                self._say_err("To send it to the device, put send in front: send TEXT")
+            elif not near:
                 self._say_err("Other programs run in an ordinary terminal, not here.")
 
     # -- one line, then the loop ----------------------------------------------------------------
@@ -643,7 +669,7 @@ class Shell:
         try:
             words = split(line)
         except ValueError as e:
-            self._say_err(f"probe: {e} (a quote is not closed)" if "quotation" in str(e)
+            self._say_err("probe: a quote is not closed" if "quotation" in str(e)
                           else f"probe: {e}")
             return True
         if words and words[0] == "probe":
