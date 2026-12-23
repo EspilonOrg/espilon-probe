@@ -304,3 +304,39 @@ def test_cli_spi_id_null_result_exits_clean(capsys):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# --- what a player could not find out (lab "SPI NOR Flash Read-Lock Unlock", 2026-12-23) -----
+
+def _wren_target(msg):
+    a = msg.get("args", {})
+    if a.get("value") is not None:
+        return {"t": wire.OP_RESULT, "result": {"ok": False, "name": a["name"], "note": "WREN not set"}}
+    return {"t": wire.OP_RESULT, "result": {"name": a.get("name"), "value": ""}}
+
+
+def test_spi_reg_write_refused_gives_the_targets_note(capsys):
+    srv, port = serve_mock(SPI_CAPS, _wren_target)
+    try:
+        with pytest.raises((ProbeError, SystemExit), match=r"register write rejected \(WREN not set\)$"):
+            _run(["spi", "reg", "security", "--write", "00"], port, capsys)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_spi_reg_without_a_value_is_an_error_and_not_an_empty_register(capsys):
+    srv, port = serve_mock(SPI_CAPS, _wren_target)
+    try:
+        with pytest.raises((ProbeError, SystemExit), match="no value for register 'foo'"):
+            _run(["spi", "reg", "foo"], port, capsys)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_spi_reg_help_names_the_registers_and_the_write_enable(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["spi", "reg", "--help"])
+    out = capsys.readouterr().out
+    assert all(n in out for n in ("status2", "security", "wren")), out

@@ -360,8 +360,9 @@ def build_parser() -> argparse.ArgumentParser:
     spw.add_argument("--addr", required=True, help="address (hex or int)")
     spw.add_argument("--hex", required=True, help="hex payload")
     _doc_default(spw.add_argument("--cs", type=int, default=None, help=_CS_HELP), "0")
-    spg = sps.add_parser("reg", help="read or write a register (status)")
-    spg.add_argument("name", help="register name (status)")
+    spg = sps.add_parser("reg", help="read or write a named register")
+    spg.add_argument("name", help="register name; each target has its own, often status, status2 or "
+                                 "security, and wren to arm a write")
     spgx = spg.add_mutually_exclusive_group()
     spgx.add_argument("--read", action="store_true", help="read the register (the default)")
     spgx.add_argument("--write", metavar="HEX", help="write the register with a hex value")
@@ -390,7 +391,7 @@ def build_parser() -> argparse.ArgumentParser:
     icw.add_argument("--reg", help="register/memory pointer to write at (hex or int)")
     icw.add_argument("--hex", required=True, help="hex payload")
     icg = ics.add_parser("reg", help="read or write a named register")
-    icg.add_argument("name", help="register name (config)")
+    icg.add_argument("name", help="register name; each target has its own, often config")
     icgx = icg.add_mutually_exclusive_group()
     icgx.add_argument("--read", action="store_true", help="read the register (the default)")
     icgx.add_argument("--write", metavar="HEX", help="write the register with a hex value")
@@ -794,10 +795,20 @@ def _report_write(res, what: str = "write") -> None:
             msg += f" at 0x{as_int(addr, 'addr'):08x}"
         except ProbeError:
             msg += f" at {_txt(addr, limit=40)}"
-    reason = res.get("reason") or res.get("error") or res.get("msg")
+    reason = res.get("reason") or res.get("error") or res.get("msg") or res.get("note")
     if reason:
         msg += f" ({_txt(reason, limit=200)})"
     raise ProbeError(msg)
+
+
+def _print_reg(res: dict, asked: str) -> None:
+    """Print `name = value`, or fail when the target gave no value: a lab answers an empty one for a
+    name it does not have, and `foo = ` with exit status 0 read like an empty register."""
+    value = res.get("value")
+    if value is None or value == "":
+        raise ProbeError(f"the target returned no value for register '{_txt(asked, limit=80)}': "
+                         f"it may have no register of that name")
+    print(f"{_txt(res.get('name', asked), limit=80)} = {_txt(value)}")
 
 
 def _kv_value(key: str, value) -> str:
@@ -1491,7 +1502,7 @@ def _dispatch_spi(args, b) -> None:
             _report_write(spi.reg(b, args.name, value_hex=value_hex, cs=cs), "register write")
         else:
             r = spi.reg(b, args.name, cs=cs)
-            print(f"{_txt(r.get('name', args.name), limit=80)} = {_txt(r.get('value', ''))}")
+            _print_reg(r, args.name)
     elif cmd == "xfer":
         mosi = _hex_value(args.hex, "spi xfer --hex")
         print(_txt(spi.xfer(b, mosi, cs=cs).get("miso", "")))
@@ -1529,7 +1540,7 @@ def _dispatch_i2c(args, b) -> None:
             _report_write(i2c.reg(b, args.name, value_hex=value_hex), "register write")
         else:
             r = i2c.reg(b, args.name)
-            print(f"{_txt(r.get('name', args.name), limit=80)} = {_txt(r.get('value', ''))}")
+            _print_reg(r, args.name)
     elif cmd == "dump":
         addr = _parse_int(args.addr, "slave address")
         reg_base = _parse_int(args.reg, "register pointer")

@@ -77,7 +77,9 @@ $ probe spi xfer --hex 9f000000
 
 - `spi write` is a page program at an address; the target applies the same rules as a chip (write
   enable, protected regions).
-- `spi reg NAME` reads a register; `--write HEX` writes it.
+- `spi reg NAME` reads a register; `--write HEX` writes it. Each target has its own names, often
+  `status`, `status2` or `security`. As on a real chip, a register write may need the write enable
+  first: `probe spi reg wren --write 00`, then your write.
 - `spi xfer` is the escape hatch: it clocks your bytes out (MOSI) and prints what came back
   (MISO), same length. `9f000000` is an RDID by hand.
 

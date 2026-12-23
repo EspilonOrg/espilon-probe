@@ -15,6 +15,9 @@ All notable changes to probe. This project adheres to Semantic Versioning.
 
 ### Fixed
 
+- `probe spi reg` and `probe i2c reg`: a refused write now gives the target's reason, for example
+  `register write rejected (WREN not set)`; a register the target gives no value for is an error
+  (exit status 1) instead of `foo = `; the help says which names to expect, `wren` included.
 - `probe uart read` through a `probe-bridge` ended early more often than it has to, exit status 0
   with the rest of the output unread, on a device that talks in small pieces: the bridge sent
   with Nagle's algorithm on, so each piece could wait for the client to acknowledge the one

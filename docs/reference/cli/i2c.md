@@ -83,7 +83,7 @@ $ probe i2c reg config
 
 | Option | Argument | Default | Description |
 |---|---|---|---|
-| `name` (positional) |  |  | **Required.** register name (config) |
+| `name` (positional) |  |  | **Required.** register name; each target has its own, often config |
 | `--read` |  | off | read the register (the default) |
 | `--write` | `HEX` |  | write the register with a hex value |
 

@@ -77,7 +77,7 @@ $ probe spi write --addr 0x1000 --hex deadbeef
 
 ## `probe spi reg`
 
-read or write a register (status)
+read or write a named register
 
 ```text { .esp-synopsis .no-copy }
 probe spi reg [--read | --write HEX] [--cs CS] name
@@ -91,7 +91,7 @@ $ probe spi reg status
 
 | Option | Argument | Default | Description |
 |---|---|---|---|
-| `name` (positional) |  |  | **Required.** register name (status) |
+| `name` (positional) |  |  | **Required.** register name; each target has its own, often status, status2 or security, and wren to arm a write |
 | `--read` |  | off | read the register (the default) |
 | `--write` | `HEX` |  | write the register with a hex value |
 | `--cs` | `CS` | `0` | chip-select (0 when not given; another one only when the target lists it in `probe info`) |
