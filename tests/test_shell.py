@@ -534,3 +534,68 @@ def test_a_can_id_has_a_name_and_a_uart_lab_has_none(capsys):
     finally:
         _stop(srv)
         _stop(uart)
+
+
+@pytest.mark.parametrize("line, kept", [
+    ("read 0x3 # the token", "read 0x3"), ("read 0x3  #", "read 0x3"),
+    ("send color #ff0000", "send color #ff0000"), ("send a#b", "send a#b"),
+    ("send 'a # b'", "send 'a # b'"), ('send "a # b" # c', 'send "a # b"')])
+def test_a_trailing_comment_is_dropped_and_data_is_not(line, kept):
+    assert shell.without_comment(line) == kept
+
+
+def test_the_line_cli_prints_works_in_the_prompt(capsys):
+    asked = []
+    srv, port = _named_lab(asked)
+    try:
+        sh = _connected(port, capsys)
+        sh.handle(f"probe --backend virtual --target tcp://127.0.0.1:{port} gatt read 0x11")
+        assert asked[-1]["args"]["handle"] == 0x11 and "locked" in capsys.readouterr().out
+        asked.clear()
+        for line in ("--target tcp://127.0.0.1:1 gatt read 0x11", "--backend serial read 0x11",
+                     "--target", "--baud x read 0x11"):
+            sh.handle(line)
+            assert not asked and capsys.readouterr().err.startswith("probe: --")
+    finally:
+        _stop(srv)
+
+
+def test_a_wrong_line_says_what_is_wrong(capsys):
+    srv, port = _named_lab([])
+    try:
+        sh = _connected(port, capsys)
+        sh.handle("write 0x13 a5 5a")
+        err = capsys.readouterr().err
+        assert "usage: probe gatt write" in err and "wizard" not in err and "5a" in err
+        sh.handle("ls | grep e592")
+        assert "no pipe" in capsys.readouterr().err
+        sh.handle("raed 0x13")
+        assert "did you mean read?" in capsys.readouterr().err
+        sh.handle("strings cap.pcap")
+        assert "ordinary terminal" in capsys.readouterr().err
+        sh.handle("help read")
+        assert "--target" not in capsys.readouterr().out
+    finally:
+        _stop(srv)
+
+
+def test_tab_knows_the_handles_ls_showed(capsys):
+    srv, port = _named_lab([])
+    try:
+        sh = _connected(port, capsys)
+        assert sh.completions("read ", "0x") == []
+        sh.handle("ls")
+        assert sh.completions("read ", "0x") == ["0x0011", "0x0013"]
+        assert sh.completions("name ", "0x0013") == ["0x0013"]
+    finally:
+        _stop(srv)
+
+
+def test_an_empty_value_is_said(capsys):
+    srv, port = serve_mock(BLE, lambda m: {"t": wire.OP_RESULT, "result": {"value": ""}})
+    try:
+        sh = _connected(port, capsys)
+        sh.handle("read 0x99")
+        assert "0x0099 answered with an empty value" in capsys.readouterr().err
+    finally:
+        _stop(srv)

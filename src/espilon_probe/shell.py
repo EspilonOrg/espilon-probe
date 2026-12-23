@@ -47,6 +47,15 @@ _NAMED = {("gatt", "read"): "a handle or a UUID", ("gatt", "write"): "a handle o
           ("can", "send"): "an arbitration ID"}
 # The listings that show the names, matched on the first column (and the second, a UUID, for BLE).
 _LISTINGS = (("gatt", "enum"), ("scan",))
+# Bluetooth SIG numbers a listing can hold: the rest of a table is the vendor's own.
+_SIG_UUID = re.compile(r"^(?:0000)?([0-9a-f]{4})(?:-0000-1000-8000-00805f9b34fb)?$", re.I)
+_SIG = {"1800": "Generic Access", "1801": "Generic Attribute", "180a": "Device Information",
+        "180f": "Battery", "2803": "declaration", "2901": "description",
+        "2902": "notification switch", "2a00": "Device Name", "2a01": "Appearance",
+        "2a05": "Service Changed", "2a19": "Battery Level", "2a24": "Model Number",
+        "2a25": "Serial Number", "2a26": "Firmware Revision", "2a27": "Hardware Revision",
+        "2a28": "Software Revision", "2a29": "Manufacturer Name"}
+_REDIRECTS = ("|", ">", ">>", "<", "&&", "||", ";", "&")
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 _HEX = re.compile(r"^[0-9A-Fa-f]+$")
 _UUID = re.compile(r"^(?:[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$")
@@ -80,6 +89,24 @@ def pasted_address(line: str) -> str | None:
     return None
 
 
+def without_comment(line: str) -> str:
+    """`line` without a trailing `# comment`, as a shell drops it. A `#` that is quoted, glued to
+    a word before it, or followed by more than a space (`#ff0000`) is kept: it is data."""
+    quote, i = "", 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and quote != "'" and os.name != "nt":
+            i += 1
+        elif quote:
+            quote = "" if c == quote else quote
+        elif c in "\"'":
+            quote = c
+        elif c == "#" and (i == 0 or line[i - 1].isspace()) and line[i + 1:i + 2] in ("", " ", "\t"):
+            return line[:i].rstrip()
+        i += 1
+    return line
+
+
 def split(line: str) -> list[str]:
     """`line` in words, quotes as in a shell. On Windows a backslash is a path separator."""
     lex = shlex.shlex(line, posix=True, punctuation_chars=False)
@@ -98,6 +125,8 @@ class Shell:
         self.read_line = read_line
         self.parser = cli.build_parser()
         self.verbs = self._subcommands(self.parser)
+        self._forget_epilogs(self.parser)
+        self.handles: list[str] = []        # the first column of the last `ls`, for Tab
         self.address: str | None = None
         self.seen: tuple | None = None      # what answered there, see _identity
         self.offered: list[str] = []
@@ -115,6 +144,33 @@ class Shell:
             if isinstance(action, argparse._SubParsersAction):
                 return action.choices
         return {}
+
+    def _forget_epilogs(self, parser) -> None:
+        """The help of each command ends on where --target goes: the prompt holds the target."""
+        for sub in self._subcommands(parser).values():
+            if "--target" in (sub.epilog or ""):
+                sub.epilog = None
+            self._forget_epilogs(sub)
+
+    def _parse(self, words: list[str]):
+        """The parsed line, or None once its error (or its help) is printed. An argument too many
+        shows the usage of its own command, where argparse shows the one of `probe`."""
+        try:
+            args, extra = self.parser.parse_known_args(words)
+        except SystemExit:
+            return None
+        if not extra:
+            return args
+        leaf = self.parser
+        for word in words[:2]:
+            leaf = self._subcommands(leaf).get(word, leaf)
+        sys.stdout.flush()
+        leaf.print_usage(sys.stderr)
+        self._say_err(f"probe: unrecognized arguments: {safe_text(' '.join(extra), limit=120)}")
+        if any(w in _REDIRECTS for w in extra):
+            self._say_err("This prompt has no pipe and no redirection. Type `cli` after a command "
+                          "to get it for an ordinary terminal.")
+        return None
 
     # -- what can be typed --------------------------------------------------------------------
     def group(self) -> str | None:
@@ -187,7 +243,11 @@ class Shell:
         if words[0] == "probe":
             words = words[1:]
         if words == ["name", "-d"] or (words and tuple(self.expand(words)) in _NAMED):
-            return sorted(n for n in self.names() if n.startswith(text))
+            handles = [] if words[0] == "name" else self.handles
+            return sorted(n for n in self.names() if n.startswith(text)) + \
+                [h for h in handles if h.startswith(text)]
+        if words == ["name"]:
+            return [h for h in self.handles if h.startswith(text)]
         return []
 
     # -- running ------------------------------------------------------------------------------
@@ -216,15 +276,21 @@ class Shell:
             with contextlib.redirect_stdout(out):
                 return self._guarded(run)
         finally:
-            for line in out.getvalue().splitlines():
+            lines = out.getvalue().splitlines()
+            for line in lines:
                 print(line + self._names_of(line.split()[:2]))
+            if self.group() == "gatt":
+                self.handles = [w[0] for w in map(str.split, lines)
+                                if w and re.match(r"^0x[0-9a-f]{4}$", w[0])] or self.handles
 
     def _names_of(self, columns: list[str]) -> str:
         if not columns:
             return ""
         keys = {self._key(columns[0])} | {self._key(c) for c in columns[1:] if _UUID.match(c)}
         found = [n for n, value in self.names().items() if self._key(value) in keys]
-        return f"  [{', '.join(found)}]" if found else ""
+        known = _SIG_UUID.match(columns[1]) if len(columns) > 1 and self.group() == "gatt" else None
+        label = _SIG.get(known.group(1).lower()) if known else None
+        return (f"  ({label})" if label else "") + (f"  [{', '.join(found)}]" if found else "")
 
     @staticmethod
     def _key(text: str):
@@ -262,21 +328,43 @@ class Shell:
         name = f" '{safe_text(seen[1], limit=60)}'" if seen[1] else ""
         return safe_text(seen[0], limit=40) + name
 
-    def execute(self, words: list[str]) -> None:
-        try:
-            args = self.parser.parse_args(words)
-        except SystemExit:
-            return                          # argparse printed the help or the usage line
+    def _own_target(self, words: list[str]) -> tuple[list[str], int | None] | None:
+        """`words` without the options `cli` prints when they name this lab, and the rate they
+        ask for. None, said, when they name another target."""
+        rate = None
+        words = list(words)
+        while words and words[0].split("=")[0] in ("--target", "--backend", "--baud"):
+            option, eq, value = words.pop(0).partition("=")
+            if not eq:
+                if not words:
+                    self._say_err(f"probe: {option} takes a value")
+                    return None
+                value = words.pop(0)
+            if option == "--baud":
+                if not (value.isascii() and value.isdigit() and 0 < int(value[:12]) <= _MAX_BAUD):
+                    self._say_err("probe: --baud takes one rate, as in: --baud 9600")
+                    return None
+                rate = int(value)
+            elif value != ("virtual" if option == "--backend" else self.address):
+                self._say_err(f"probe: {option} {safe_text(value, limit=80)} is not the lab this "
+                              "prompt holds (`connect` changes it)")
+                return None
+        return words, rate
+
+    def execute(self, words: list[str], rate: int | None = None) -> None:
+        args = self._parse(words)
+        if args is None:
+            return
         if any(getattr(args, dest) is not None for _, dest in self.cli._GLOBALS):
-            self._say_err("probe: --backend, --target, --baud and --spi-hz do not apply here: the "
-                          "prompt holds the target (`connect` changes it)")
+            self._say_err("probe: this option does not apply here: the prompt holds the target "
+                          "(`connect` changes it)")
             return
         words = self._with_names(words)
-        try:
-            args = self.parser.parse_args(words)
-        except SystemExit:
+        args = self._parse(words)
+        if args is None:
             return
-        self.last, self.last_baud = words, self.baud
+        rate = self.baud if rate is None else rate
+        self.last, self.last_baud = words, rate
         opened = []
 
         def on_open(backend):
@@ -284,14 +372,15 @@ class Shell:
             self._still_the_same(backend)
             self.lost = False
         args.backend, args.target = "virtual", self.address
-        args.baud = self.baud
+        args.baud = rate
 
         def run():
             self.cli._refuse_non_utf8(args, self.parser)
             return self.cli._run(args, cfg, on_open=on_open)
         # The stored defaults are for the devices of this machine: only the scan window applies.
         cfg = {k: v for k, v in self.cfg.items() if k not in ("backend", "target", "baud")}
-        if self.names() and (tuple(words[:2]) in _LISTINGS or tuple(words[:1]) in _LISTINGS):
+        table = tuple(words[:2]) == ("gatt", "enum")
+        if table or (self.names() and tuple(words[:1]) in _LISTINGS):
             failed = self._listed(run)
         else:
             failed = self._guarded(run)
@@ -368,6 +457,7 @@ class Shell:
         try:
             seen = self._identity(backend)
             if found != self.address or seen != self.seen:
+                self.handles = []
                 self.baud = None            # another lab: its rate is not the last one's
             self.seen = seen
             verbs = backend.capabilities().verbs
@@ -529,8 +619,13 @@ class Shell:
             self._say_err(f"probe: unknown command '{shown}' (not connected: paste the ESP_PROBE "
                           "line of your lab, or type help)")
         else:
+            import difflib
+            near = difflib.get_close_matches(word, self.words(), 1)
+            hint = f"did you mean {near[0]}?" if near else f"try: {' '.join(self.words())}"
             self._say_err(f"probe: unknown command '{shown}' on this {safe_text(self.seen[0], limit=40)} "
-                          f"lab (try: {' '.join(self.words())})")
+                          f"lab ({hint})")
+            if not near:
+                self._say_err("Other programs run in an ordinary terminal, not here.")
 
     # -- one line, then the loop ----------------------------------------------------------------
     def handle(self, line: str) -> bool:
@@ -544,6 +639,7 @@ class Shell:
         if address is not None:
             self.connect(address)
             return True
+        line = without_comment(line)
         try:
             words = split(line)
         except ValueError as e:
@@ -552,6 +648,12 @@ class Shell:
             return True
         if words and words[0] == "probe":
             words = words[1:]                # `probe gatt read 0x3` from a course works as it is
+        rate = None
+        if words and self.address is not None:
+            own = self._own_target(words)    # the line `cli` prints works here too
+            if own is None:
+                return True
+            words, rate = own
         if not words:
             return True
         first, rest = words[0], words[1:]
@@ -578,7 +680,7 @@ class Shell:
             elif self.address is None:
                 self._say_err("probe: not connected: paste the ESP_PROBE line of your lab")
             else:
-                self.execute(full)
+                self.execute(full, rate)
         return True
 
     def prompt(self) -> str:
