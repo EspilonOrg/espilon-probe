@@ -338,9 +338,11 @@ def _index(path):
 def test_a_french_search_finds_an_english_page_by_its_french_words(site):
     en, fr = _index(site / "search" / "search_index.json"), _index(site / "fr" / "search" / "search_index.json")
     found = sorted(d["location"] for d in fr if "débit" in d["text"])
-    # the two English pages by their search_fr words; the French Install page by its own prose
-    # (Dépannage: "vérifiez le débit")
-    assert found == ["getting-started/install/#depannage", "hardware/serial/", "protocols/uart/"], found
+    # the two English pages by their search_fr words; the French Install page (Dépannage: "vérifiez
+    # le débit") and the French shell page (the `baud` command) by their own prose
+    assert found == ["getting-started/install/#depannage", "getting-started/shell/#a-uart-lab",
+                     "getting-started/shell/#from-the-shell-to-the-command-line",
+                     "hardware/serial/", "protocols/uart/"], found
     assert not [d for d in en if "débit" in d.get("text", "")]
     # every English-only page of the nav carries French words, the generated CLI reference aside
     pages = [p for p in (ROOT / "docs").rglob("*.md")
@@ -395,7 +397,8 @@ def test_a_french_copy_of_an_english_page_says_so(site):
 
 
 def test_every_french_copy_of_an_english_page_marks_its_article_english(site):
-    translated = {"", "getting-started/install/", "getting-started/first-target/"}
+    translated = {"", "getting-started/install/", "getting-started/first-target/",
+                  "getting-started/shell/"}
     seen = 0
     for page in _pages(site / "fr"):
         where = page.parent.relative_to(site / "fr").as_posix() + "/"
