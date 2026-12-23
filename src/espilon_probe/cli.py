@@ -1070,11 +1070,12 @@ def _dispatch(args, b) -> int:
             # rendered as an empty read (which is indistinguishable from a real empty value).
             if not isinstance(res, dict) or "value" not in res:
                 raise ProbeError(f"no such handle 0x{h:04x} (handle not readable)")
-            print(_fmt_value(res.get("value", ""), "gatt.read value"))
-            if res["value"] in ("", None):
+            shown = _fmt_value(res.get("value", ""), "gatt.read value")
+            print(shown)
+            if not shown.strip():
                 # A blank line alone reads as a success: some targets answer so for a handle that
                 # cannot be read, or does not exist.
-                print(f"probe: 0x{h:04x} answered with an empty value", file=sys.stderr)
+                print(f"probe: 0x{h:04x} answered with an empty or blank value", file=sys.stderr)
         elif args.gatt_cmd == "write":
             h = _resolve_handle(b, args.handle)
             res = ble.gatt_write(b, h, args.value, response=not args.no_response)

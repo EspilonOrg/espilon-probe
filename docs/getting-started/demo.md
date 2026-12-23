@@ -121,12 +121,14 @@ probe --target tcp://espilon.net:PORT gatt read 0x0003
   their group too: `read` is `gatt read` on a BLE lab and `uart read` on a UART one. The full form
   works as well, so a line copied from a course can be pasted as it is.
 - `help` lists what this lab can do, and `cli` shows the last command as you would type it outside.
-- On a UART lab, `send led on` needs no quotes, and `baud 9600` changes the line rate for the
-  commands that follow: that is how you look for the right one.
+- On a UART lab, `send led on` needs no quotes: the text goes out as you typed it, quotes and
+  backslashes included. Start it with a quote (`send "a # b"`) for a text that holds a lone `#` or
+  `|`. `baud 9600` changes the line rate for the commands that follow: that is how you look for
+  the right one.
 - `name 0x0013 secret` gives a name to a handle or a UUID of a BLE lab, or to an ID of a CAN one:
-  then `read secret` works, `ls` shows the name, Tab completes it, and `cli` still prints the real
-  handle. `name` alone lists the names, `name -d secret` forgets one. They last until you leave the
-  prompt, and are back when the same lab restarts.
+  then `read secret` works, `ls` shows the name, Tab completes it (not on Windows),
+  and `cli` still prints the real handle. `name` alone lists the names, `name -d secret` forgets
+  one. They last until you leave the prompt, and are back when the same lab restarts.
 - You can take your time: no connection stays open between two commands, and a second terminal can
   use the lab too.
 - When the lab stops or reaches its time limit, the prompt says `lost`. Start it again on its page

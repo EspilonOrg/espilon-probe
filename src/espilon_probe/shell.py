@@ -92,16 +92,17 @@ def pasted_address(line: str) -> str | None:
 def without_comment(line: str) -> str:
     """`line` without a trailing `# comment`, as a shell drops it. A `#` that is quoted, glued to
     a word before it, or followed by more than a space (`#ff0000`) is kept: it is data."""
-    quote, i = "", 0
+    quote, i, escaped = "", 0, -1
     while i < len(line):
         c = line[i]
         if c == "\\" and quote != "'" and os.name != "nt":
             i += 1
+            escaped = i
         elif quote:
             quote = "" if c == quote else quote
         elif c in "\"'":
             quote = c
-        elif c == "#" and (i == 0 or line[i - 1].isspace()) and line[i + 1:i + 2] in ("", " ", "\t"):
+        elif c == "#" and (i == 0 or line[i - 1].isspace() and escaped != i - 1) and line[i + 1:i + 2] in ("", " ", "\t"):
             return line[:i].rstrip()
         i += 1
     return line
@@ -127,6 +128,7 @@ class Shell:
         self.verbs = self._subcommands(self.parser)
         self._forget_epilogs(self.parser)
         self.handles: list[str] = []        # the first column of the last `ls`, for Tab
+        self._found: list[str] = []         # what Tab offers for the word being completed
         self.address: str | None = None
         self.seen: tuple | None = None      # what answered there, see _identity
         self.offered: list[str] = []
@@ -233,7 +235,7 @@ class Shell:
         the data of a write is sent as typed, even when it reads like a name."""
         if tuple(words[:2]) in _NAMED:
             for i in range(2, len(words)):
-                if not words[i].startswith("-"):
+                if not words[i].startswith("-") or words[i][1:2].isdigit():
                     return [*words[:i], self.names().get(words[i], words[i]), *words[i + 1:]]
         return words
 
@@ -269,7 +271,7 @@ class Shell:
             return done
         return None
 
-    def _listed(self, run) -> SystemExit | None:
+    def _listed(self, run, table: bool) -> SystemExit | None:
         """Run a listing, and add the names to the lines of what they stand for."""
         import contextlib
         import io
@@ -280,17 +282,21 @@ class Shell:
         finally:
             lines = out.getvalue().splitlines()
             for line in lines:
-                print(line + self._names_of(line.split()[:2]))
-            if self.group() == "gatt":
+                print(line + self._names_of(line.split()[:2], table))
+            if table:
                 self.handles = [w[0] for w in map(str.split, lines)
-                                if w and re.match(r"^0x[0-9a-f]{4}$", w[0])] or self.handles
+                                if w and re.match(r"^0x[0-9a-f]{4}$", w[0])][:2000] or self.handles
 
-    def _names_of(self, columns: list[str]) -> str:
+    def _names_of(self, columns: list[str], table: bool) -> str:
         if not columns:
             return ""
-        keys = {self._key(columns[0])} | {self._key(c) for c in columns[1:] if _UUID.match(c)}
-        found = [n for n, value in self.names().items() if self._key(value) in keys]
-        known = _SIG_UUID.match(columns[1]) if len(columns) > 1 and self.group() == "gatt" else None
+        # The first column is a number as the listing prints one (0x0011). The second is a UUID, even
+        # when it is all digits: a name that stands for the handle 1234 is not the UUID 1234.
+        number = self._key(columns[0]) if columns[0].startswith("0x") else None
+        uuid = columns[1].lower() if table and len(columns) > 1 else None
+        found = [n for n, value in self.names().items()
+                 if self._key(value) in (number, uuid) and self._key(value) is not None]
+        known = _SIG_UUID.match(uuid) if uuid else None
         label = _SIG.get(known.group(1).lower()) if known else None
         return (f"  ({label})" if label else "") + (f"  [{', '.join(found)}]" if found else "")
 
@@ -383,7 +389,7 @@ class Shell:
         cfg = {k: v for k, v in self.cfg.items() if k not in ("backend", "target", "baud")}
         table = tuple(words[:2]) == ("gatt", "enum")
         if table or (self.names() and tuple(words[:1]) in _LISTINGS):
-            failed = self._listed(run)
+            failed = self._listed(run, table)
         else:
             failed = self._guarded(run)
         if failed is None or self.lost:
@@ -425,7 +431,7 @@ class Shell:
 
     # -- the prompt's own commands --------------------------------------------------------------
     def connect(self, address: str | None) -> bool:
-        address = address or self.address or self.wanted
+        address = address or self.wanted or self.address
         if address is None:
             self._say_err("probe: connect to what? Paste the ESP_PROBE line of the lab page, or "
                           "type connect tcp://HOST:PORT")
@@ -527,6 +533,10 @@ class Shell:
         other = os.environ.get("ESP_PROBE_BACKEND") or self.cfg.get("backend") or "virtual"
         backend = [] if other == "virtual" else ["--backend", "virtual"]
         print(shlex.join(["probe", *backend, "--target", self.address, *rate, *self.last]))
+        stored = self.cfg.get("baud")
+        if stored and self.last_baud is None and self.group() == "uart":
+            self._say_err(f"(outside this prompt, the rate stored by `probe use` applies too: "
+                          f"{safe_text(stored, limit=20)} baud)")
 
     def set_name(self, words: list[str]) -> None:
         if not self._takes_names():
@@ -554,6 +564,11 @@ class Shell:
         if not self._valued(value):
             kind = next(k for (g, _), k in _NAMED.items() if g == self.group())
             self._say_err(f"probe: '{safe_text(value, limit=40)}' is not {kind}")
+            return
+        if self.group() == "gatt" and re.match(r"^[0-9]{4}(?:[0-9]{4})?$", value):
+            self._say_err(f"probe: {value} reads as the handle 0x{int(value):04x}. For that handle, "
+                          f"type 0x{int(value):04x}; for the characteristic of UUID {value}, type "
+                          "its handle, which `ls` shows")
             return
         if not _NAME.match(name) or _HEX.match(name):
             self._say_err(f"probe: '{safe_text(name, limit=40)}' cannot be a name: a letter, then "
@@ -653,6 +668,34 @@ class Shell:
             elif not near:
                 self._say_err("Other programs run in an ordinary terminal, not here.")
 
+    def _typed_text(self, line: str) -> list[str] | None:
+        """The words of `send TEXT` and `write TEXT` on a UART lab, where TEXT is what was typed, to
+        the byte: quotes and backslashes are data to a modem. An empty list for any other line, and
+        for a text that starts with a quote or comes with options, which are read as in a shell.
+        None, said, for what a shell would take out of the text."""
+        m = re.match(r"^(send|write)\s(.+)$", line, re.S)
+        if self.group() != "uart" or not m:
+            return []
+        text = m.group(2) if not m.group(2)[0].isspace() else m.group(2).lstrip()
+        if not text or text[0] in "\"'" or any(w.startswith("-") for w in text.split()):
+            return []
+        for word in text.split():
+            if word == "#" or word in _REDIRECTS:
+                what = "comment" if word == "#" else "pipe and no redirection"
+                self._say_err(f"probe: not sent: this prompt has no {what} here. To send the "
+                              f"'{word}' too, put the text in quotes" + (
+                                  "" if word == "#" else "; to use another program, type `cli` "
+                                  "after a command and run it in an ordinary terminal"))
+                return None
+        return [m.group(1), text]
+
+    def _say_if_altered(self, full: list[str], typed: str) -> None:
+        """Say what goes out when quotes or a backslash changed the text of a UART line."""
+        if full[:2] in (["uart", "send"], ["uart", "write"]):
+            args = [w for w in full[2:] if w not in typed]
+            if args:
+                self._say_err("sending: " + safe_text(" ".join(args), limit=300))
+
     # -- one line, then the loop ----------------------------------------------------------------
     def handle(self, line: str) -> bool:
         """Run one typed line. False when it asks to leave."""
@@ -665,9 +708,12 @@ class Shell:
         if address is not None:
             self.connect(address)
             return True
-        line = without_comment(line)
+        words = self._typed_text(line)
+        if words is None:
+            return True
+        typed, line = line, without_comment(line)
         try:
-            words = split(line)
+            words = words or split(line)
         except ValueError as e:
             self._say_err("probe: a quote is not closed" if "quotation" in str(e)
                           else f"probe: {e}")
@@ -681,6 +727,8 @@ class Shell:
                 return True
             words, rate = own
         if not words:
+            if rate is not None:
+                self._say_err(f"probe: --baud is for the command after it. To keep it: baud {rate}")
             return True
         first, rest = words[0], words[1:]
         if first in ("exit", "quit"):
@@ -706,6 +754,7 @@ class Shell:
             elif self.address is None:
                 self._say_err("probe: not connected: paste the ESP_PROBE line of your lab")
             else:
+                self._say_if_altered(full, typed)
                 self.execute(full, rate)
         return True
 
@@ -746,9 +795,10 @@ def _use_readline(shell: Shell) -> None:
         return
 
     def complete(text: str, state: int):
-        before = readline.get_line_buffer()[:readline.get_begidx()]
-        found = [w + " " for w in shell.completions(before, text)]
-        return found[state] if state < len(found) else None
+        if state == 0:                      # asked once per answer: build the list once
+            before = readline.get_line_buffer()[:readline.get_begidx()]
+            shell._found = [w + " " for w in shell.completions(before, text)]
+        return shell._found[state] if state < len(shell._found) else None
     readline.set_completer(complete)
     readline.set_completer_delims(" \t\n")
     libedit = "libedit" in (readline.__doc__ or "")

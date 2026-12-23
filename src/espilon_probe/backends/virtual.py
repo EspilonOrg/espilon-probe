@@ -27,7 +27,7 @@ from ..core.backend import (
     Backend,
     Capabilities,
 )
-from ..core.errors import ConnectionClosed, ProbeError, Unreachable
+from ..core.errors import ConnectionClosed, ProbeError, TargetError, Unreachable
 from ..core.render import safe_text
 
 # Client-side ceiling for a single request/response transaction (info/scan/inject/replay and
@@ -520,7 +520,7 @@ class VirtualBackend(Backend):
             raise RuntimeError("connection closed by target")
         if r.get("t") == wire.ERROR:
             # The message is target text: rendered safe here, at the source, for every caller.
-            raise RuntimeError(safe_text(r.get("msg", "error"), limit=500) or "error")
+            raise TargetError(safe_text(r.get("msg", "error"), limit=500) or "error")
         return r
 
     def _deadline_reader(self, deadline: float, sock: socket.socket | None = None):
@@ -814,7 +814,7 @@ class VirtualBackend(Backend):
                     if n:
                         raise ProbeError(f"capture ended early, {out_pcap} holds the {n} frame(s) "
                                          f"captured before it: {why}")
-                    raise RuntimeError(why)
+                    raise TargetError(why)
         # A conformant bridge terminates every capture with exactly one inbound SNIFF_END. When our
         # count bound tripped first, that marker is still queued on the wire; consume it so the
         # NEXT command on a PERSISTENT connection reads its own reply and not the stale marker. We

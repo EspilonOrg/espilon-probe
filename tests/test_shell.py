@@ -151,7 +151,7 @@ def test_another_lab_on_the_same_port_receives_nothing(other, capsys):
     _stop(srv)
     seen = []
     srv, port2 = _ble(seen, caps=other)
-    sh.address = f"tcp://127.0.0.1:{port2}"      # the port the first lab had
+    sh.address = sh.wanted = f"tcp://127.0.0.1:{port2}"      # the port the first lab had
     try:
         sh.handle("write 2 01")
         err = capsys.readouterr().err
@@ -596,7 +596,7 @@ def test_an_empty_value_is_said(capsys):
     try:
         sh = _connected(port, capsys)
         sh.handle("read 0x99")
-        assert "0x0099 answered with an empty value" in capsys.readouterr().err
+        assert "0x0099 answered with an empty or blank value" in capsys.readouterr().err
     finally:
         _stop(srv)
 
@@ -640,5 +640,80 @@ def test_a_pipe_is_not_sent_to_the_device_unless_quoted(capsys):
         assert sh.expand(["send", "a | b"]) == ["uart", "send", "a | b"]
         sh.handle("send AT | tee x")
         assert "no pipe" in capsys.readouterr().err and sh.last is None
+    finally:
+        _stop(srv)
+
+
+def test_a_name_never_shows_on_a_row_it_does_not_reach(capsys):
+    table = [{"handle": 0x11, "uuid": "1234", "props": "read"}]
+    srv, port = serve_mock(BLE, lambda m: {"t": wire.OP_RESULT,
+                                          "result": {"characteristics": table}})
+    try:
+        sh = _connected(port, capsys)
+        sh.handle("name 1234 secret")
+        assert "reads as the handle 0x04d2" in capsys.readouterr().err and not sh.names()
+        sh.handle("name 0x4d2 other")
+        sh.handle("ls")
+        assert "[other]" not in capsys.readouterr().out.splitlines()[-1]
+    finally:
+        _stop(srv)
+
+
+def test_connect_alone_goes_to_the_last_address_pasted(capsys):
+    srv, port = _ble()
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        gone = free.getsockname()[1]
+    try:
+        sh = _connected(port, capsys)
+        sh.handle(f"127.0.0.1:{gone}")
+        capsys.readouterr()
+        sh.handle("connect")
+        assert f"cannot connect to tcp://127.0.0.1:{gone}" in capsys.readouterr().err
+    finally:
+        _stop(srv)
+
+
+@pytest.mark.parametrize("line, text", [
+    ('send AT+CWJAP="ssid","pw"', 'AT+CWJAP="ssid","pw"'), ("send led  on", "led  on"),
+    ("send a\\nb", "a\\nb"), ("send it's", "it's"), ('send "a # b"  # note', "a # b"),
+    ("send color #ff0000", "color #ff0000"), ("write C:\\x", "C:\\x"), ("send led on", "led on")])
+def test_a_uart_text_goes_out_as_typed(line, text, capsys, monkeypatch):
+    srv, port = serve_mock(UART, lambda msg: None)
+    try:
+        sh = _connected(port, capsys)
+        ran = []
+        monkeypatch.setattr(sh, "execute", lambda words, rate=None: ran.append(words))
+        sh.handle(line)
+        assert ran == [["uart", line.split()[0], text]]
+        assert "sending" not in capsys.readouterr().err
+    finally:
+        _stop(srv)
+
+
+def test_a_uart_text_that_is_changed_or_cut_is_said(capsys, monkeypatch):
+    srv, port = serve_mock(UART, lambda msg: None)
+    try:
+        sh = _connected(port, capsys)
+        ran = []
+        monkeypatch.setattr(sh, "execute", lambda words, rate=None: ran.append(words))
+        sh.handle("send echo hi # tag")
+        assert "not sent" in capsys.readouterr().err and not ran
+        sh.handle('uart send AT+X="a"')
+        assert "sending: AT+X=a" in capsys.readouterr().err and ran
+        monkeypatch.undo()
+        sh.handle("--baud 9600")
+        assert "To keep it: baud 9600" in capsys.readouterr().err
+    finally:
+        _stop(srv)
+
+
+def test_an_error_from_the_lab_does_not_open_a_second_connection(capsys):
+    srv, port = serve_mock(BLE, lambda m: {"t": wire.ERROR, "msg": "att busy"})
+    try:
+        sh = _connected(port, capsys)
+        sh._answers = lambda: pytest.fail("asked again")
+        sh.handle("read 3")
+        assert "att busy" in capsys.readouterr().err and not sh.lost
     finally:
         _stop(srv)

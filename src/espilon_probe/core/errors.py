@@ -40,6 +40,11 @@ class Unreachable(ProbeError):
     target that accepted the connection and is busy, or refused it and said why."""
 
 
+class TargetError(ProbeError):
+    """The target answered that the operation failed. The connection is fine: told apart from one
+    that was cut."""
+
+
 class UsageError(ProbeError):
     """The command line asks for something that does not apply: an unknown backend, an option the
     current protocol cannot honour. The CLI prints `probe: {msg}` and exits 2, the usage-error code
