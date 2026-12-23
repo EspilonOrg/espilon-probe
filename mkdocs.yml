@@ -145,6 +145,7 @@ plugins:
             Install: Installation
             probe demo and the wizard: probe demo et l'assistant
             Your first target: Votre première cible
+            The shell (1.1): Le shell (1.1)
             Concepts: Concepts
             Protocols: Protocoles
             ESP32 eFuse and secure boot: eFuses et secure boot de l'ESP32
@@ -180,6 +181,7 @@ nav:
       - Install: getting-started/install.md
       - probe demo and the wizard: getting-started/demo.md
       - Your first target: getting-started/first-target.md
+      - The shell (1.1): getting-started/shell.md
   - Concepts: concepts.md
   - Protocols:
       - protocols/index.md

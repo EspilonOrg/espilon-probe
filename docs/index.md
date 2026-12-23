@@ -195,6 +195,9 @@ Submit it on the lab page. Then, two next steps:
 welcome>
 ```
 
+Coming in 1.1: [the shell](getting-started/shell.md), a prompt where you paste the lab's address once,
+then type `send led on` or `read 0x0003`.
+
 What each protocol does on real hardware today, and what was validated on it, is on
 [Real hardware](hardware/index.md#what-runs-on-real-hardware).
 
@@ -203,6 +206,7 @@ What each protocol does on real hardware today, and what was validated on it, is
 | You want to | Read |
 |---|---|
 | Drive your first target | [Your first target](getting-started/first-target.md) |
+| See the prompt for labs coming in 1.1 | [The shell](getting-started/shell.md) |
 | Understand backends, shapes and captures | [Concepts](concepts.md) |
 | Use a real adapter (serial, SocketCAN, BLE, FT232H) | [Real hardware](hardware/index.md) and [Tested hardware](hardware/validation.md) |
 | Put a device on the network for `probe` | [Deploy probe-bridge](server/probe-bridge.md) |

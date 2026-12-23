@@ -5,7 +5,8 @@ description: "Lancer deux cibles d'exemple, une serrure BLE et un bus CAN, et le
 # Votre première cible
 
 !!! note "Langue"
-    Cette page, [l'accueil](../index.md) et [l'installation](install.md) existent en français.
+    Cette page, [l'accueil](../index.md), [l'installation](install.md) et [le shell](shell.md)
+    existent en français.
     Toutes les autres pages de la documentation sont en anglais. Les sorties de `probe` restent en
     anglais : ce sont celles que vous verrez.
 
@@ -222,6 +223,7 @@ trace Python derrière un échec, pour un rapport de bug.
 
 ## Et ensuite {#next}
 
+- Taper moins sur un lab, à partir de la 1.1 : [Le shell](shell.md).
 - Utiliser un vrai adaptateur : [Matériel réel](../hardware/index.md) (en anglais).
 - Mettre un appareil sur le réseau : [Déployer probe-bridge](../server/probe-bridge.md) (en anglais).
 - Écrire votre propre cible, et vérifier avec `wirecheck` qu'elle parle le protocole :

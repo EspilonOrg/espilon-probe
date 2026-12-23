@@ -135,7 +135,8 @@ def test_the_lab_box_starts_with_the_probe_tutorial(rel):
     assert text.index(TUTORIAL) < text.index(UART_LAB), rel
 
 
-FR_PAGES = ["index.fr.md", "getting-started/install.fr.md", "getting-started/first-target.fr.md"]
+FR_PAGES = ["index.fr.md", "getting-started/install.fr.md", "getting-started/first-target.fr.md",
+            "getting-started/shell.fr.md"]
 
 
 def fr_plain_spaces(text):

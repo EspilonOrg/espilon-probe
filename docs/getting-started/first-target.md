@@ -212,6 +212,7 @@ behind a failure, for a bug report.
 
 ## Next
 
+- Type less on a lab, from 1.1 on: [The shell](shell.md).
 - Use a real adapter: [Real hardware](../hardware/index.md).
 - Put a device on the network: [Deploy probe-bridge](../server/probe-bridge.md).
 - Write your own target, and check it speaks the protocol with `wirecheck`:

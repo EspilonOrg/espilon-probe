@@ -32,6 +32,8 @@ lock, a tracker or a sensor.
 
     Handles and values differ from one device to the next: take them from `gatt enum`.
 
+    From 1.1 on, [the shell](../getting-started/shell.md) keeps the lab between commands: `ls`, `read 0x0011`, `write 0x0014 01`.
+
 | Property | Value |
 |---|---|
 | Shape | `transaction` on `hci`; a virtual lab may be `packet` with the `gatt` group |

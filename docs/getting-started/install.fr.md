@@ -5,8 +5,8 @@ description: "Installer probe avec pip ou pipx, les extras [hci] et [ftdi] pour 
 # Installation
 
 !!! note "Langue"
-    Cette page, [l'accueil](../index.md) et [votre première cible](first-target.md) existent en
-    français. Toutes les autres pages de la documentation sont en anglais.
+    Cette page, [l'accueil](../index.md), [votre première cible](first-target.md) et
+    [le shell](shell.md) existent en français. Toutes les autres pages de la documentation sont en anglais.
 
 `espilon-probe` est testé sous Python 3.10 à 3.13. L'installation de base ne dépend de rien
 d'autre que la bibliothèque standard de Python ; les deux backends matériels qui ont besoin d'une

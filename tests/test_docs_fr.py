@@ -1,6 +1,6 @@
-"""The French pages: three of them, accented for real, and honest about the rest being English.
+"""The French pages: four of them, accented for real, and honest about the rest being English.
 
-Decision D11: English everywhere, French on the home page, Install and Your first target, as
+Decision D11: English everywhere, French on the home page, Install, Your first target and The shell, as
 `<page>.fr.md` next to the English page (mkdocs-static-i18n). French text without its accents is a
 defect a reader sees at once, and one a quick read misses: the check is programmatic and word by
 word. For a list of common accented words, the form stripped of its accents must not appear as a
@@ -17,7 +17,8 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
-FR_PAGES = ["index.fr.md", "getting-started/install.fr.md", "getting-started/first-target.fr.md"]
+FR_PAGES = ["index.fr.md", "getting-started/install.fr.md", "getting-started/first-target.fr.md",
+            "getting-started/shell.fr.md"]
 
 # Common words whose accent-less spelling is not another French word (so `a`/`à`, `ou`/`où`,
 # `la`/`là` and `installe`/`installé` are not here: both spellings exist).

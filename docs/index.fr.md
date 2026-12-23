@@ -10,8 +10,8 @@ search:
 ![Bannière d'Espilon probe : le sigma en pixels d'Espilon, puis « ESPILON / probe, physical-layer CLI, probe.espilon.net »](assets/brand/probe-banner.png){ .esp-banner width="1188" height="336" loading="eager" }
 
 !!! note "Langue"
-    Trois pages existent en français : cet accueil, [l'installation](getting-started/install.md)
-    et [votre première cible](getting-started/first-target.md). Toutes les autres pages de la
+    Quatre pages existent en français : cet accueil, [l'installation](getting-started/install.md),
+    [votre première cible](getting-started/first-target.md) et [le shell](getting-started/shell.md). Toutes les autres pages de la
     documentation sont en anglais, et le disent en tête de page.
 
 <p class="esp-lead">Une seule ligne de commande pour capturer, injecter, rejouer et lire des
@@ -205,6 +205,9 @@ Submit it on the lab page. Then, two next steps:
 welcome>
 ```
 
+Arrive avec la 1.1 : [le shell](getting-started/shell.md), une invite où vous collez l'adresse du lab
+une seule fois, puis tapez `send led on` ou `read 0x0003`.
+
 Ce que chaque protocole fait aujourd'hui sur du vrai matériel, et ce qui y a été validé, est sur la
 page [Matériel réel](hardware/index.md#what-runs-on-real-hardware) (en anglais).
 
@@ -213,6 +216,7 @@ page [Matériel réel](hardware/index.md#what-runs-on-real-hardware) (en anglais
 | Vous voulez | Lisez |
 |---|---|
 | Piloter votre première cible | [Votre première cible](getting-started/first-target.md) |
+| Voir l'invite pour les labs qui arrive en 1.1 | [Le shell](getting-started/shell.md) |
 | Comprendre les backends, les formes et les captures | [Concepts](concepts.md) (en anglais) |
 | Utiliser un vrai adaptateur (série, SocketCAN, BLE, FT232H) | [Matériel réel](hardware/index.md) et [Matériel testé](hardware/validation.md) (en anglais) |
 | Mettre un appareil sur le réseau pour `probe` | [Déployer probe-bridge](server/probe-bridge.md) (en anglais) |

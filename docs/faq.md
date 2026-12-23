@@ -88,6 +88,11 @@ is not validated yet, and `socketcan`, `hci` and `ftdi` are Linux only. macOS is
 the code for the `virtual` and `serial` backends is there. Tested on Python 3.10 to 3.13. See
 [Install](getting-started/install.md#platforms).
 
+## `probe shell` is an unknown command
+
+The [shell](getting-started/shell.md) comes with probe 1.1. `probe --version` says which one you have;
+once 1.1 is out, `pip install --upgrade espilon-probe` brings it. Every lab works without it.
+
 ## My command hangs, or fails with a timeout
 
 - `probe` gives up on its own: 10 s for the handshake (`target did not answer the handshake`), then

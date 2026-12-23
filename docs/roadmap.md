@@ -19,7 +19,7 @@ There are no dates: an item ships when it is correct and has passed a hardware v
 | `openocd` backend | real JTAG and SWD: `probe jtag` against a board through any adapter OpenOCD drives (FT2232H, J-Link, ESP-Prog), over OpenOCD's TCL port, standard library only | it needs its own hardware validation pass, on an ESP32 and an ESP-Prog |
 | I2C through `ftdi` | a real I2C master on the FT232H: `probe i2c` against an EEPROM or a sensor | the SPI read path of `ftdi` is validated on hardware first |
 | `ftdi` SPI write path | `spi write`, `spi reg`, `spi xfer` on real hardware | same: read first, then write, which can damage a chip |
-| Interactive shell | a `probe>` prompt that keeps the target between commands | the 1.0 command surface is frozen first, so the shell has a stable base |
+| [Interactive shell](getting-started/shell.md) | `probe shell`, a prompt that keeps your lab between commands | written, and run on Linux and Windows against labs; it ships with 1.1. For a device on your machine, later |
 | Local bridge: refuse other users at accept | the bridge `probe` starts checks who connects (the peer's uid on Linux, its SID on Windows) and drops another user at once, so nobody can hold it to make your command wait | 1.0 already keeps other users out with a session token; this closes the remaining wait. macOS, not validated yet, has no standard way to read a TCP peer's user |
 
 **Windows** (PowerShell) runs the labs, `probe demo`, and `--backend serial` on a COM port with

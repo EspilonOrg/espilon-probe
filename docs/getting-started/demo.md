@@ -141,6 +141,7 @@ It is for labs. For a device on this machine, use the commands with `--backend`.
 
 ## Next
 
+- [The shell](shell.md), coming in 1.1: a prompt that keeps your lab between commands.
 - [Your first target](first-target.md): run the same toy as a separate process and point `probe`
   at it, as you will at a lab or a device.
 - [CLI reference](../reference/cli/index.md): every verb and option.
