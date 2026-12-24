@@ -247,11 +247,11 @@ CMD ["python", "-m", "espilon_probe.examples.toy_target", "--listen", "0.0.0.0:4
 
 For your own target, `COPY mytarget.py /app/` and run `python /app/mytarget.py` instead.
 `espilon-probe==1.1.*` takes the newest 1.1 release. You can also pin it
-(`espilon-probe==1.1.1`), or copy the wheel file in and install that:
+(`espilon-probe==1.1.2`), or copy the wheel file in and install that:
 
 ```dockerfile
-COPY espilon_probe-1.1.1-py3-none-any.whl /tmp/
-RUN pip install --no-cache-dir /tmp/espilon_probe-1.1.1-py3-none-any.whl
+COPY espilon_probe-1.1.2-py3-none-any.whl /tmp/
+RUN pip install --no-cache-dir /tmp/espilon_probe-1.1.2-py3-none-any.whl
 ```
 
 ```console

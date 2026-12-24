@@ -94,7 +94,7 @@ default `virtual` backend:
 ```console
 $ export ESP_PROBE=tcp://127.0.0.1:41000
 $ probe info
-backend: virtual   protocol: ble   shape: transaction   verbs: scan,gatt   server: probe-bridge/1.1.1
+backend: virtual   protocol: ble   shape: transaction   verbs: scan,gatt   server: probe-bridge/1.1.2
 meta: peripheral=demo-door-lock
 ```
 
@@ -151,7 +151,7 @@ and answers one OBD-II request. In the second terminal:
 ```console
 $ export ESP_PROBE=tcp://127.0.0.1:41001
 $ probe info
-backend: virtual   protocol: can   shape: packet   verbs: scan,sniff,inject,replay,can   server: probe-bridge/1.1.1
+backend: virtual   protocol: can   shape: packet   verbs: scan,sniff,inject,replay,can   server: probe-bridge/1.1.2
 meta: bus=toy
 $ probe scan
 id

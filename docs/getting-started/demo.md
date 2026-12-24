@@ -17,7 +17,7 @@ $ probe demo
 
 ## What it runs, step by step
 
-The output below is from `espilon-probe 1.1.1`. The loopback port changes on every run.
+The output below is from `espilon-probe 1.1.2`. The loopback port changes on every run.
 
 ```text
 probe demo - a zero-setup tour against a bundled toy target (no hardware needed).

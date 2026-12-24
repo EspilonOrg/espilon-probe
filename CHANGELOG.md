@@ -4,6 +4,8 @@ All notable changes to probe. This project adheres to Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-24
+
 ### Added
 
 - `probe esp write-flash` and `probe esp burn-key` take their content from a file with

@@ -20,7 +20,7 @@ Sous Linux ou macOS, dans un terminal (la même première ligne que celle des la
 $ python3 -m venv ~/probe && source ~/probe/bin/activate
 $ pip install espilon-probe
 $ probe --version
-espilon-probe 1.1.1 (wire protocol 1)
+espilon-probe 1.1.2 (wire protocol 1)
 ```
 
 Sous Windows, dans PowerShell (la deuxième ligne autorise cette fenêtre à lancer le script
@@ -58,7 +58,7 @@ si vous la demandez : `--pre` prend la version la plus récente, candidate com
 intervalle comme `espilon-probe==1.1.*` ne prend pas une pré-version.
 
 ```console
-$ pip install espilon-probe==1.1.1
+$ pip install espilon-probe==1.1.2
 $ pip install --pre espilon-probe
 ```
 
@@ -66,8 +66,8 @@ Depuis un fichier wheel téléchargé avec une version publiée, vérifiez-le av
 avant de l'installer :
 
 ```console
-$ sha256sum espilon_probe-1.1.1-py3-none-any.whl
-$ pip install './espilon_probe-1.1.1-py3-none-any.whl[hci]'
+$ sha256sum espilon_probe-1.1.2-py3-none-any.whl
+$ pip install './espilon_probe-1.1.2-py3-none-any.whl[hci]'
 ```
 
 ### Les cibles d'exemple {#the-example-targets}
