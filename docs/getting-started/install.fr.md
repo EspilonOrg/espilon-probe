@@ -162,15 +162,18 @@ the one its panel shows?)` : sur un lab, le lab n'est pas lancé, il s'est arr
 n'est pas celui qu'affiche son panneau ; lancez-le et recopiez le port. Avec votre propre cible,
 lancez-la d'abord.
 
-**`uart send` n'affiche rien**, et stderr dit `probe: no reply within 1.0s (slow link: add -t 3; a
-probe uart console attached elsewhere takes the replies)` : l'appareil n'a pas répondu dans le
-délai. Laissez plus de temps à une liaison lente, et quittez (F12 ou Ctrl-]) une `probe uart console`
-restée ouverte dans un autre terminal : c'est elle qui reçoit les réponses. Sur une vraie carte,
-vérifiez le débit (`--baud`) puis le câblage (le TX de l'adaptateur sur le RX de la cible, et une
-masse commune).
+**`uart read` n'affiche rien**, et stderr dit `probe: the device sent nothing within 1.0s (try
+-t 3, or send it something: probe uart send help; else a probe uart console open elsewhere takes
+its output)` : l'appareil n'a rien dit pendant l'attente. Beaucoup de cartes n'écrivent qu'au
+démarrage ou quand on le leur demande : envoyez une commande, ou attendez plus longtemps. `uart send` dit
+de même `probe: the device sent no reply within 1.0s (...)`. Sur une vraie carte, vérifiez le
+débit (`--baud`) puis le câblage (le TX de l'adaptateur sur le RX de la cible, et une masse
+commune). En dernier, quittez (F12 ou Ctrl-]) une `probe uart console` restée ouverte dans un
+autre terminal, qui recevrait la sortie.
 
 ```console
-$ probe uart send help -t 3
+$ probe uart send help
+$ probe uart read -t 3
 ```
 
 **Quitter la console UART, clavier AZERTY.** Appuyez sur **F12** (depuis probe 1.1.1 ; Fn+F12 sur

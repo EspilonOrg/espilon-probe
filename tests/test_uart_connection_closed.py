@@ -212,7 +212,7 @@ def test_uart_read_says_the_connection_closed_not_nothing_received(capsysbinary,
         "the bridge reset on its timeout, the client never read"
     assert rc == 1, (rc, err)
     assert out == payload                               # what came before the close is printed
-    assert "nothing received" not in err, err
+    assert "sent nothing" not in err, err
     assert err.startswith("probe: the connection closed after 0."), err
     assert err.count("\n") == 1, err                       # one line
     assert "before the read was over: the bridge or the target went away" in err, err
@@ -250,7 +250,7 @@ def test_uart_send_prints_the_answer_so_far_then_says_the_connection_closed(caps
     assert srv.read_seen is True, "the bridge reset on its timeout, the client never read"
     assert rc == 1, (rc, err)
     assert out == b"half an ans"
-    assert "no reply" not in err and "not found in the response" not in err, err
+    assert "sent no reply" not in err and "not found in the response" not in err, err
     assert err.startswith("probe: the connection closed after "), err
 
 
@@ -327,7 +327,7 @@ def test_a_quiet_line_is_still_nothing_received_and_exit_0(capsysbinary):
         srv.shutdown()
         srv.server_close()
     assert rc == 0 and out == b"", (rc, out, err)
-    assert err.startswith("probe: nothing received within 0.3s"), err
+    assert err.startswith("probe: the device sent nothing within 0.3s"), err
 
 
 @needs_pty
@@ -365,7 +365,7 @@ def test_a_read_on_a_bridge_that_lost_its_device_says_the_connection_closed(tmp_
         err = err.decode()
         assert reader.returncode == 1, (reader.returncode, err)
         assert err.startswith("probe: the connection closed after "), err
-        assert "nothing received" not in err, err
+        assert "sent nothing" not in err, err
         # The older bridge retired because another one serves the line: not a device gone, so
         # status 0 and no "went away" line (that one is for a medium that died).
         assert older.wait(timeout=10) == 0

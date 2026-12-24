@@ -1164,20 +1164,27 @@ def _uart_read(b, timeout) -> None:
         sys.stdout.flush()
         raise
     if got == 0:
-        _no_reply_note(timeout, "nothing received", "output")
+        _no_reply_note(timeout, sending=False)
     else:
         _end_line_on_a_terminal(bytes(tail))
     sys.stdout.flush()
 
 
-def _no_reply_note(timeout: float, what: str, noun: str) -> None:
-    """The one stderr line of a UART read or send that got nothing: the wait it really gave (never
-    under one idle gap, see StreamChannel.drain_into) and the two usual causes. The exit status
-    stays 0: a silent line is not an error, and a script tells it from the empty output."""
+def _no_reply_note(timeout: float, sending: bool) -> None:
+    """The one stderr line of a UART read or send that got nothing: what happened first, in the
+    wait it really gave (never under one idle gap, see StreamChannel.drain_into), then what to try,
+    and the other console last: it was named first until 1.1.1 and was never the cause testers
+    met. The exit status stays 0: a silent line is not an error, and a script tells it from the
+    empty output. `probe uart send help` also runs as typed in `probe shell`."""
     waited = max(timeout, UART_READ_IDLE_GAP)
     longer = 3 if waited < 3 else math.ceil(waited * 2)
-    print(f"probe: {what} within {waited:.1f}s (slow link: add -t {longer}; a probe uart console "
-          f"attached elsewhere takes the {noun})", file=sys.stderr)
+    if sending:
+        print(f"probe: the device sent no reply within {waited:.1f}s (try -t {longer}; else a "
+              "probe uart console open elsewhere takes its replies)", file=sys.stderr)
+    else:
+        print(f"probe: the device sent nothing within {waited:.1f}s (try -t {longer}, or send it "
+              "something: probe uart send help; else a probe uart console open elsewhere takes "
+              "its output)", file=sys.stderr)
 
 
 def _end_line_on_a_terminal(last: bytes) -> None:
@@ -1217,7 +1224,7 @@ def _uart_send(b, args) -> int:
         sys.stdout.flush()
         _write_stdout_bytes(resp)
         if not resp:
-            _no_reply_note(args.timeout, "no reply", "replies")
+            _no_reply_note(args.timeout, sending=True)
         else:
             _end_line_on_a_terminal(resp[-1:])
         if args.expect is not None:

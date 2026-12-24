@@ -153,14 +153,17 @@ nothing listens on that port. probe adds `(is the lab started, and is the port t
 shows?)` to a tcp:// target on another machine: on a lab, the lab is not started, it stopped, or the port is not the
 one its panel shows; start it and copy the port again. With a target of your own, start it first.
 
-**`uart send` prints nothing**, and stderr says `probe: no reply within 1.0s (slow link: add -t 3;
-a probe uart console attached elsewhere takes the replies)`: the device did not answer within the
-wait. Give a slow link longer, and detach a `probe uart console` left open in another terminal
-(F12 or Ctrl-]): it takes the answers. On a real board, check the line rate and the wiring. More on the
-[UART page](../protocols/uart.md#troubleshooting).
+**`uart read` prints nothing**, and stderr says `probe: the device sent nothing within 1.0s (try
+-t 3, or send it something: probe uart send help; else a probe uart console open elsewhere takes
+its output)`: the device said nothing during the wait. Many boards print only at boot or when
+asked: send a command, or wait longer. `uart send` says `probe: the device sent no reply within
+1.0s (...)` the same way. On a real board, check the line rate and the wiring. Last, a `probe
+uart console` left open in another terminal takes the output: leave it (F12 or Ctrl-]). More on
+the [UART page](../protocols/uart.md#troubleshooting).
 
 ```console
-$ probe uart send help -t 3
+$ probe uart send help
+$ probe uart read -t 3
 ```
 
 ## Upgrade

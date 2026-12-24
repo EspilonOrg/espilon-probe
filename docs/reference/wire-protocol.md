@@ -420,7 +420,7 @@ before that, is a cut: whether a FIN or a reset, before or after the first byte.
 | What the client sees during the read | The read |
 |---|---|
 | an end of the connection (FIN or reset), at any point | failed: what came, then `the connection closed after N.Ns, before the read was over ...`, exit status 1 |
-| nothing (the connection stays open) until the idle gap or the timeout | is over: what came, or `nothing received within N.Ns` when nothing came, exit status 0 |
+| nothing (the connection stays open) until the idle gap or the timeout | is over: what came, or `the device sent nothing within N.Ns` when nothing came, exit status 0 |
 
 An orderly close is enough on purpose. Relays between the client and the server (`ssh -L`, socat,
 a container's port proxy, any L4 proxy) terminate TCP on each side and turn the far side's reset

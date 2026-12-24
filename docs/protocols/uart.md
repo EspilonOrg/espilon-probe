@@ -56,7 +56,7 @@ $ probe --backend serial --target /dev/ttyUSB0 uart write "printenv"
 - `uart read` waits up to `-t` seconds (1 by default) for the first byte, then drains until the
   line has been quiet for 0.1 s, and prints what came. `-t 0` waits only those 0.1 s: a quick look
   at what is already there. When nothing came, one line on stderr says so
-  (`probe: nothing received within 1.0s ...`); the exit status stays 0.
+  (`probe: the device sent nothing within 1.0s ...`); the exit status stays 0.
 - When the connection ends before the read is over, whatever ended it (the bridge stopped or
   killed, the device unplugged, the lab gone, an `ssh -L` tunnel or the network dropped), what
   came is printed, then one line on stderr, `probe: the connection closed after N.Ns, before the
@@ -89,7 +89,20 @@ $ probe --backend serial --target /dev/ttyUSB0 uart send ver --expect "v[0-9]+"
 default, `lf` or `crlf`), then reads the answer on the same connection, so the reply belongs to
 this command and not to the previous one. `-t` is how long it waits for the first byte of the
 answer (1 s by default). `-t 0` waits only 0.1 s: an answer slower than that is not read by this
-command, and the next `uart read` or `uart send` prints it first. `--no-read` only sends.
+command, and the next `uart read` or `uart send` prints it first.
+
+`--no-read` only sends, and leaves the answer to the next `uart read` or `uart send` (before 1.1.2,
+an answer that came before probe had closed the connection was lost). Where the answer waits
+depends on what holds the line between the two commands:
+
+- `probe-bridge` (`--backend serial`, or a bridge you started) keeps what the device prints, up to
+  1 MiB, dropping the oldest bytes first, for as long as it runs. A bridge probe started itself
+  exits after 120 s without a command (30 s on Windows), and what the device prints after that is
+  not kept.
+- A tcp:// target (a lab, another server) keeps it only if its server keeps the device's output
+  between connections; probe cannot tell from here whether it does.
+- `uart console` drops what came before it attached, unless `--replay-buffer`.
+
 `--expect REGEX` makes the exit status 0 only when the answer matches, 1 otherwise:
 
 ```text
@@ -141,16 +154,20 @@ See [serial](../hardware/serial.md#the-line-rate) for when the rate is sent.
 
 ## Troubleshooting {#troubleshooting}
 
-**`uart send` prints nothing.** stderr then says `probe: no reply within 1.0s (slow link: add -t 3;
-a probe uart console attached elsewhere takes the replies)`, and the exit status is 0, since a
-silent line is not an error. In order:
+**`uart read` or `uart send` prints nothing.** stderr then says `probe: the device sent nothing
+within 1.0s (try -t 3, or send it something: probe uart send help; else a probe uart console open
+elsewhere takes its output)`, or for `uart send`, `probe: the device sent no reply within 1.0s
+(try -t 3; else a probe uart console open elsewhere takes its replies)`. The exit status is 0,
+since a silent line is not an error. In order:
 
-- a slow link or a slow device: give it longer, `probe uart send help -t 3`;
-- a `probe uart console` still open in another terminal receives the answers: leave it (F12 or Ctrl-]);
+- the device had nothing to say in that time: many boards print only at boot or when asked, so
+  ask, `probe uart send help`, or give it longer, `probe uart read -t 3`;
+- with `-t 0` the answer is waited for 0.1 s only: a slower one is printed by the next `uart read`
+  or `uart send`;
 - on a real board: the line rate (`--baud`), then the wiring (the adapter's TX to the target's
   RX, and a common GND);
-- with `-t 0` the answer is waited for 0.1 s only: a slower one is printed by the next `uart read`
-  or `uart send`.
+- last, a `probe uart console` still open in another terminal receives the output: leave it (F12
+  or Ctrl-]).
 
 **`probe: the connection closed after N.Ns, before the read was over`.** The connection was cut
 during `uart read` or `uart send`, after what came was printed; the exit status is 1. In order:

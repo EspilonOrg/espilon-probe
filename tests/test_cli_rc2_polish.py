@@ -22,8 +22,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 UART_CAPS = {"protocol": "uart", "channels": [], "verbs": ["scan", "uart"], "shape": "stream",
              "meta": {}}
-NO_REPLY = ("probe: no reply within 1.0s (slow link: add -t 3; a probe uart console attached "
-            "elsewhere takes the replies)")
+# Since 1.1.2 the line says first what happened, then what to try, and the other console last: it
+# was named first and was never the cause testers met.
+NO_REPLY = ("probe: the device sent no reply within 1.0s (try -t 3; else a probe uart console "
+            "open elsewhere takes its replies)")
 
 
 @pytest.fixture
@@ -70,14 +72,14 @@ def test_uart_read_with_nothing_says_so_and_names_the_wait(uart_target, capsys):
     assert cli.main(["uart", "read", "-t", "0.5"]) == 0
     out, err = capsys.readouterr()
     assert out == "" and err.strip() == (
-        "probe: nothing received within 0.5s (slow link: add -t 3; a probe uart console attached "
-        "elsewhere takes the output)")
+        "probe: the device sent nothing within 0.5s (try -t 3, or send it something: probe uart "
+        "send help; else a probe uart console open elsewhere takes its output)")
 
 
 def test_a_longer_wait_suggests_a_longer_one(uart_target, capsys):
     uart_target(echo=False)
     assert cli.main(["uart", "send", "x", "-t", "4"]) == 0
-    assert "no reply within 4.0s (slow link: add -t 8;" in capsys.readouterr().err
+    assert "sent no reply within 4.0s (try -t 8;" in capsys.readouterr().err
 
 
 # --- --expect -------------------------------------------------------------------------------------

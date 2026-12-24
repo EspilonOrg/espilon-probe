@@ -129,7 +129,7 @@ def test_a_bridge_that_goes_away_after_the_first_byte_is_a_cut(board, how, via):
     assert rc == 1, (how, via, rc, err)
     assert out.startswith(b"line "), out[:80]            # what came is printed
     assert err.startswith(CUT) and err.count("\n") == 1, err
-    assert "nothing received" not in err, err
+    assert "sent nothing" not in err, err
     assert took < 3, took                                # at once, not at the end of -t 8
 
 

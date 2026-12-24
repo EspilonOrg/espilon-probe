@@ -40,7 +40,7 @@
 #       expected: PROBE_BRIDGE_LISTENING 41000, and no "Permission denied" nor
 #       "Operation not permitted"
 #   probe --backend virtual --target tcp://127.0.0.1:41000 uart read -t 3
-#       expected: what the running firmware prints in those 3 s, or "nothing received" (exit 0)
+#       expected: what the running firmware prints in those 3 s, or "the device sent nothing" (exit 0)
 #       from a quiet one. Do not reset the board to see its boot log here: a USB-Serial/JTAG
 #       chip re-enumerates on reset, the bridge exits 1 (the read in progress ends "connection
 #       closed", exit 1) and the service only serves again 5 s later, after the boot log is over.

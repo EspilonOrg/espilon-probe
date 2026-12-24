@@ -195,7 +195,7 @@ def test_a_read_waiting_for_its_first_byte_on_a_line_that_dies_is_a_cut_at_once(
         assert reader.returncode == 1, (reader.returncode, err)
         assert out == b""
         assert err.startswith(CUT) and err.count("\n") == 1, err
-        assert "nothing received" not in err and "slow link" not in err, err
+        assert "sent nothing" not in err and "try -t" not in err, err
         assert took < 3, took
         _the_bridge_said_its_device_went_away(bridge, pty.path)
     finally:
