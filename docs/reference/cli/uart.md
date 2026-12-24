@@ -93,4 +93,4 @@ $ probe uart send help
 | `-t`, `--timeout` | `TIMEOUT` | `1.0` | seconds to wait for the first byte of the answer, then read until the line has been quiet for 0.1 s (default 1.0). 0 waits only those 0.1 s: a slower answer is left for the next read or send |
 | `--eol` | `{cr,lf,crlf}` | `cr` | line ending added to the text: cr, lf or crlf |
 | `--expect` | `REGEX` |  | exit 0 only when the answer matches this regular expression, else 1 |
-| `--no-read` |  | off | send only, read and print nothing (the line ending is still added) |
+| `--no-read` |  | off | send only, read and print nothing (the line ending is still added). The answer is left to the next uart read: probe-bridge keeps it while it runs; another server only if it keeps output between connections |

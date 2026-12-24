@@ -45,13 +45,18 @@ def send(backend: Backend, payload: bytes, timeout: float = UART_READ_TIMEOUT_DE
     the response (raw bytes; the caller renders / gates on it). An empty response on a silent line
     is not an error. With `read=False`, send only and return b"".
 
-    It MUST attach DUPLEX, and that is the whole point of `send` existing (docs/design/
+    A reading send MUST attach DUPLEX, and that is the whole point of `send` existing (docs/design/
     uart-console.md section 5): a "write" attach puts the bridge pump in feed=False, so device RX is
     not fed back on the connection - `stream_write` then `stream_read` would attach "write" and the
     read would see nothing. Keeping the write and the drain on a SINGLE duplex connection captures
     the response to THIS command deterministically on any bridge (persistent or short-lived), which
-    is why solvers / smoke / adversarial / CI use `send` and not two separate processes."""
-    ch = backend.stream_open("duplex")
+    is why solvers / smoke / adversarial / CI use `send` and not two separate processes.
+
+    A send that reads nothing attaches "write" for the same reason the other way round: on a duplex
+    connection the bridge hands the device's answer to this socket, which closes unread, and the
+    answer was lost to the next `uart read` (1.1.1). In write mode the server keeps it buffered for
+    the next read (wire-protocol.md section 6.3, `mode: write`)."""
+    ch = backend.stream_open("duplex" if read else "write")
     try:
         ch.send(payload)
     except ConnectionError:

@@ -321,7 +321,9 @@ def build_parser() -> argparse.ArgumentParser:
                       help="exit 0 only when the answer matches this regular expression, "
                            "else 1")
     usnd.add_argument("--no-read", action="store_true",
-                      help="send only, read and print nothing (the line ending is still added)")
+                      help="send only, read and print nothing (the line ending is still added). "
+                           "The answer is left to the next uart read: probe-bridge keeps it while "
+                           "it runs; another server only if it keeps output between connections")
 
     jt = sub.add_parser("jtag", help="drive a JTAG TAP: the scan chain, the core, memory")
     js = jt.add_subparsers(dest="jtag_cmd", required=True)
