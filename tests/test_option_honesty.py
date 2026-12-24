@@ -332,6 +332,10 @@ def _sample(leaf, dest, proto, tmp, other_port):
         return _pcap(tmp / "other.pcap", proto, 4)
     if dest == "read" and leaf == ("subghz", "demod"):
         return _pcap(tmp / "cap.pcap", "subghz", 5)
+    if dest == "data_file":
+        path = tmp / "content.bin"
+        path.write_bytes(b"\x22" * 32)          # not the baseline's bytes
+        return str(path)
     return _SAMPLES.get(dest)
 
 

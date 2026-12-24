@@ -32,7 +32,7 @@ No options.
 burn a key block (write-once)
 
 ```text { .esp-synopsis .no-copy }
-probe esp burn-key --data DATA block purpose
+probe esp burn-key (--data DATA | --data-file BIN) block purpose
 ```
 
 Example:
@@ -45,7 +45,8 @@ $ probe esp burn-key key0 secure_boot_digest0 --data 0123456789abcdef0123456789a
 |---|---|---|---|
 | `block` (positional) |  |  | **Required.** key block (key0..key5) |
 | `purpose` (positional) |  |  | **Required.** key purpose (xts\_aes\_128, secure\_boot\_digest0) |
-| `--data` | `DATA` |  | **Required.** the key or digest in hex (made off the device) |
+| `--data` | `DATA` |  | the key or digest in hex (made off the device) |
+| `--data-file` | `BIN` |  | read the key or digest from this file, as raw bytes (what espsecure writes), instead of --data |
 
 ## `probe esp burn-efuse`
 
@@ -89,7 +90,7 @@ $ probe esp read-protect key1
 write an image to a flash region
 
 ```text { .esp-synopsis .no-copy }
-probe esp write-flash [--encrypt] region data
+probe esp write-flash [--encrypt] [--data-file BIN] region [data]
 ```
 
 Example:
@@ -102,7 +103,8 @@ $ probe esp write-flash bootloader 00
 |---|---|---|---|
 | `--encrypt` |  | off | have the chip encrypt it as it is written |
 | `region` (positional) |  |  | **Required.** flash region (bootloader, app, nvs) |
-| `data` (positional) |  |  | **Required.** the image in hex (built, signed or encrypted off the device) |
+| `data` (positional), optional |  |  | the image in hex (built, signed or encrypted off the device); leave it out with --data-file |
+| `--data-file` | `BIN` |  | read the image from this file, as raw bytes, instead of hex on the command line (up to about 4 MiB, one wire message) |
 
 ## `probe esp read-flash`
 

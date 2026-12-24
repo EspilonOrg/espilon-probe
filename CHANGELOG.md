@@ -4,6 +4,38 @@ All notable changes to probe. This project adheres to Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `probe esp write-flash` and `probe esp burn-key` take their content from a file with
+  `--data-file FILE`, read as raw bytes (what `espsecure` writes), instead of hex on the command
+  line, where an 8 KiB image already passed the 8191 characters Windows `cmd` takes. The hex forms
+  still work; giving both, or neither, is a usage error. A missing, unreadable, empty or too large
+  file is refused before connecting. The limit is one wire message: about 4 MiB of content, which
+  the error names exactly; a target may refuse less.
+- A number typed without `0x` is still decimal, but when it reads like hex probe says so in one
+  stderr line, with the value in hex: `probe: warning: arbitration id 244 is decimal, 0x0f4; for
+  hex, write 0x244`. It applies to CAN IDs and I2C slave addresses with two digits or more whose
+  hex reading is a valid one, and to SPI, JTAG and I2C register addresses and BLE handles that are
+  round in hex and not in binary (`1000`, `8000`) or written at full width (`20000000`). Never to
+  a count, a length, a speed or a timeout. stdout does not change. The same in `probe shell`.
+
+### Changed
+
+- An empty `probe uart read` says first that the device sent nothing, then what to try:
+  `probe: the device sent nothing within 1.0s (try -t 3, or send it something: probe uart send
+  help; else a probe uart console open elsewhere takes its output)`. It used to name the other
+  console first, which was never the cause testers met. `uart send` says `probe: the device sent
+  no reply within 1.0s (try -t 3; else a probe uart console open elsewhere takes its replies)`.
+  The exit status stays 0.
+
+### Fixed
+
+- `probe uart send --no-read` could lose the device's answer: it attached its connection in duplex
+  mode, so the bridge handed an answer that came before probe closed the connection to that
+  connection, and the next `uart read` did not show it. A send that reads nothing now attaches in
+  write mode, and the bridge keeps the answer for the next read (wire protocol section 6.3). The
+  UART page says where the answer waits, and for how long.
+
 ## [1.1.1] - 2026-12-23
 
 ### Added

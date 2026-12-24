@@ -69,13 +69,14 @@ $ probe uart read
 
 - `summary` prints the eFuse fields, the key blocks with their purpose, and the flash and
   secure-boot state. A read-protected key block shows as `[read-protected]`, never its bytes.
-- `burn-key BLOCK PURPOSE --data HEX` writes a key block (`key0` to `key5`) once.
+- `burn-key BLOCK PURPOSE --data HEX` writes a key block (`key0` to `key5`) once;
+  `--data-file FILE` reads the key from a file instead (since 1.1.2).
 - `burn-efuse FIELD VALUE` burns a named field; a bit only goes from 0 to 1, like the real fuse.
 - `read-protect BLOCK` sets the read-disable bit of a key block.
 - `write-flash [--encrypt] REGION HEX` writes an image you built and signed or encrypted off the
   device (`bootloader`, `app`, `nvs`, ...); `read-flash REGION` reads it back, as ciphertext when
-  the region is encrypted and its key is read-protected. The image is given **as hex on the
-  command line**, not as a file name: see [an image file](#an-image-file) below.
+  the region is encrypted and its key is read-protected. The image is given as hex on the
+  command line, or as a file with `--data-file FILE`: see [an image file](#an-image-file) below.
 - `reboot` recomputes what the ROM decides (secure boot verified or not, flash encryption on or
   off) and rewrites the boot log, which `probe uart read` then shows.
 
@@ -86,31 +87,37 @@ above are placeholders.
 
 ## An image file
 
-`write-flash` takes the image's bytes as one hex argument. To pass a file, let the shell turn it
-into hex (`od` is on every Linux and macOS system):
+`--data-file FILE` reads the image, or the key of `burn-key`, from a file, as raw bytes: the
+`.bin` that `espsecure` or your build writes, not hex. It replaces the hex argument; giving both is
+an error.
 
 ```console
-$ probe esp write-flash --encrypt app "$(od -An -v -tx1 app.bin | tr -dc 0-9a-f)"
+$ probe esp write-flash --encrypt app --data-file app.bin
+$ probe esp burn-key key1 xts_aes_128 --data-file xts.bin
 ```
 
-A command-line argument has a size limit, and hex doubles the size of the image: on Linux one
-argument is at most 128 KiB, so the image is at most about **64 KiB**; on Windows the whole command
-line is at most 32,767 characters, about 16 KiB of image. A real application is often larger:
-`probe esp` is for rehearsing the sequence, and a small image you built goes through every step.
+Before connecting, probe refuses a file it cannot read, an empty one, and one larger than a wire
+message can carry: the content travels as hex inside one message of at most 8 MiB, so a little
+under 4 MiB of it. The error gives the exact limit and sends nothing. A target may accept less:
+the regions of a virtual chip have their own sizes.
+
+The hex form has the command line's limits, and hex doubles the size of the image: on Linux one
+argument is at most 128 KiB, about 64 KiB of image; the Windows `cmd` prompt takes 8191
+characters, about 4 KiB of image (8 KiB already fails). Use `--data-file` there.
 
 ## From espefuse and esptool
 
 | Espressif tool | With probe (virtual target) |
 |---|---|
 | `espefuse.py summary` | `probe esp summary` |
-| `espefuse.py burn_key BLOCK_KEY0 digest.bin SECURE_BOOT_DIGEST0` | `probe esp burn-key key0 secure_boot_digest0 --data <hex>` |
-| `espefuse.py burn_key BLOCK_KEY1 xts.bin XTS_AES_128_KEY` | `probe esp burn-key key1 xts_aes_128 --data <hex>` |
+| `espefuse.py burn_key BLOCK_KEY0 digest.bin SECURE_BOOT_DIGEST0` | `probe esp burn-key key0 secure_boot_digest0 --data-file digest.bin` |
+| `espefuse.py burn_key BLOCK_KEY1 xts.bin XTS_AES_128_KEY` | `probe esp burn-key key1 xts_aes_128 --data-file xts.bin` |
 | `espefuse.py burn_efuse SECURE_BOOT_EN 1` | `probe esp burn-efuse SECURE_BOOT_EN 1` |
 | `espefuse.py burn_efuse SPI_BOOT_CRYPT_CNT 1` | `probe esp burn-efuse SPI_BOOT_CRYPT_CNT 1` |
 | `espefuse.py burn_efuse DIS_PAD_JTAG 1` | `probe esp burn-efuse DIS_PAD_JTAG 1` |
 | `espefuse.py read_protect_efuse BLOCK_KEY1` | `probe esp read-protect key1` |
-| `esptool.py write_flash 0x0 bootloader-signed.bin` | `probe esp write-flash bootloader <hex>` |
-| `esptool.py write_flash --encrypt 0x10000 app.bin` | `probe esp write-flash --encrypt app <hex>` (a file: [an image file](#an-image-file)) |
+| `esptool.py write_flash 0x0 bootloader-signed.bin` | `probe esp write-flash bootloader --data-file bootloader-signed.bin` |
+| `esptool.py write_flash --encrypt 0x10000 app.bin` | `probe esp write-flash --encrypt app --data-file app.bin` |
 | `esptool.py read_flash 0x10000 0x4000 out.bin` | `probe esp read-flash app` |
 | reset the board | `probe esp reboot` |
 | `screen /dev/ttyUSB0 115200` (boot log) | `probe uart read` |

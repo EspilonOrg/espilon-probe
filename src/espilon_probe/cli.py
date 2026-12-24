@@ -17,6 +17,7 @@ import argparse
 import errno
 import math
 import os
+import stat
 import struct
 import sys
 import warnings
@@ -413,8 +414,11 @@ def build_parser() -> argparse.ArgumentParser:
     ebk = eps.add_parser("burn-key", help="burn a key block (write-once)")
     ebk.add_argument("block", help="key block (key0..key5)")
     ebk.add_argument("purpose", help="key purpose (xts_aes_128, secure_boot_digest0)")
-    ebk.add_argument("--data", required=True, help="the key or digest in hex (made off the "
-                                                   "device)")
+    ebkd = ebk.add_mutually_exclusive_group(required=True)
+    ebkd.add_argument("--data", help="the key or digest in hex (made off the device)")
+    ebkd.add_argument("--data-file", metavar="BIN",
+                      help="read the key or digest from this file, as raw bytes (what espsecure "
+                           "writes), instead of --data")
     ebe = eps.add_parser("burn-efuse", help="burn a named eFuse field (bits only go from 0 to 1, "
                                             "for good)")
     ebe.add_argument("field", help="eFuse field (SECURE_BOOT_EN, SPI_BOOT_CRYPT_CNT)")
@@ -426,8 +430,12 @@ def build_parser() -> argparse.ArgumentParser:
     ewf.add_argument("--encrypt", action="store_true", help="have the chip encrypt it as it is "
                                                             "written")
     ewf.add_argument("region", help="flash region (bootloader, app, nvs)")
-    ewf.add_argument("data", help="the image in hex (built, signed or encrypted off the "
-                                  "device)")
+    ewf.add_argument("data", nargs="?",
+                     help="the image in hex (built, signed or encrypted off the device); leave it "
+                          "out with --data-file")
+    ewf.add_argument("--data-file", metavar="BIN",
+                     help="read the image from this file, as raw bytes, instead of hex on the "
+                          "command line (up to about 4 MiB, one wire message)")
     erf = eps.add_parser("read-flash", help="read a flash region back")
     erf.add_argument("region", help="flash region (bootloader, app, nvs)")
     eps.add_parser("reboot", help="reboot: the boot checks run again and the banner is printed "
@@ -1905,6 +1913,129 @@ _LEAF_CHECKS = {
 _INJECT_FILE_MAX = (wire.MAX_MSG - 4096) // 2
 
 
+# A bare number (no 0x) is decimal, always: that does not change. What it says is one stderr line
+# when the text reads like hex, before anything is sent. The rule, per kind of field:
+#   - two digits or more (0 to 9 read the same either way), ASCII digits only (no sign, no `_`,
+#     no leading 0: `0100` is refused as a number anyway), and the hex reading is a valid value of
+#     the field, so a decimal that could not be meant as hex is never flagged (`104` is no 7-bit
+#     I2C address in hex, `123456789` no 32-bit address);
+#   - a CAN ID or an I2C slave address: always then. Both are written in hex wherever they come
+#     from (candump, cansend, i2cdetect, datasheets), and `0x` costs nothing to the rare decimal;
+#   - a memory address or a register pointer (SPI, JTAG, I2C) or a BLE handle: only when the text
+#     is round in hex and not in binary (`1000`, `8000`, `100`: a multiple of 0x100 read as hex,
+#     not of 256 read as decimal), or written at the field's full hex width (8 digits for a 32-bit
+#     address, `20000000`; 4 for a handle). `4096`, `256`, `1024`, `12` pass in silence.
+# Never a count, a length, a size, a speed or a timeout: those are decimal by habit.
+# Kind: (largest value, full hex width, always when valid, hex digits shown).
+_HEX_KINDS = {
+    "can_id": (0x1FFFFFFF, None, True, None),
+    "i2c_addr": (0x7F, None, True, 2),
+    "addr": (0xFFFFFFFF, 8, False, 8),
+    "reg": (0xFFFF, 4, False, None),
+    "handle": (0xFFFF, 4, False, 4),
+}
+
+# The arguments of each leaf that name an address, an ID or a handle: (dest, kind, as named).
+_ADDRESS_ARGS = {
+    ("can", "send"): [("id", "can_id", "arbitration id")],
+    ("gatt", "read"): [("handle", "handle", "handle")],
+    ("gatt", "write"): [("handle", "handle", "handle")],
+    ("jtag", "resume"): [("addr", "addr", "address")],
+    ("jtag", "read"): [("addr", "addr", "address")],
+    ("jtag", "write"): [("addr", "addr", "address")],
+    ("jtag", "dump"): [("addr", "addr", "address")],
+    ("spi", "read"): [("addr", "addr", "address")],
+    ("spi", "write"): [("addr", "addr", "address")],
+    ("spi", "dump"): [("addr", "addr", "address")],
+    ("i2c", "read"): [("addr", "i2c_addr", "slave address"), ("reg", "reg", "register pointer")],
+    ("i2c", "write"): [("addr", "i2c_addr", "slave address"), ("reg", "reg", "register pointer")],
+    ("i2c", "dump"): [("addr", "i2c_addr", "slave address"), ("reg", "reg", "register pointer")],
+}
+
+
+def _probably_hex(text, kind: str) -> bool:
+    """Whether `text`, a number typed without 0x, reads like hex meant for a field of `kind` (see
+    _HEX_KINDS for the rule)."""
+    if not (isinstance(text, str) and text.isascii() and text.isdigit()) \
+            or len(text) < 2 or text[0] == "0":
+        return False
+    top, width, always, _ = _HEX_KINDS[kind]
+    as_hex = int(text, 16)
+    if as_hex > top:
+        return False
+    if always:
+        return True
+    return len(text) == width or (as_hex % 0x100 == 0 and int(text) % 0x100 != 0)
+
+
+def _warn_bare_decimals(args, sub) -> None:
+    """One stderr line per address, ID or handle that was typed as decimal but reads like hex,
+    naming the value it is taken as, in hex. stdout is left as it is, for scripts."""
+    for dest, kind, what in _ADDRESS_ARGS.get((args.verb, sub), []):
+        text = getattr(args, dest, None)
+        if not _probably_hex(text, kind):
+            continue
+        value = int(text)
+        if kind == "can_id":
+            digits = 3 if value <= 0x7FF else 8         # a standard ID, else an extended one
+        elif kind == "reg":
+            digits = 2 if value <= 0xFF else 4
+        else:
+            digits = _HEX_KINDS[kind][3]
+        print(f"probe: warning: {what} {text} is decimal, 0x{value:0{digits}x}; for hex, write "
+              f"0x{text}", file=sys.stderr)
+
+
+def _esp_data_room(verb: str, **op_args) -> int:
+    """The most bytes of content (`data`, sent as hex) one OP message for `verb` with these other
+    arguments can carry: the wire's own ceiling (wire.MAX_MSG on the JSON body), less the rest of
+    the message, halved by the hex. About 4 MiB."""
+    framed = wire.encode({"t": wire.OP, "verb": verb, "args": {**op_args, "data": ""}})
+    return (wire.MAX_MSG - (len(framed) - 4)) // 2
+
+
+def _read_data_file(path: str, what: str, room: int) -> bytes:
+    """The raw bytes of a content file, or one line that says why not: unreadable (exit 1, as for
+    `inject -r`), empty or larger than one wire message (usage errors). At most room + 1 bytes are
+    read, so a device or a pipe that never ends (/dev/zero) is refused, not read whole."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(room + 1)
+            try:
+                st = os.fstat(fh.fileno())
+                size = st.st_size if stat.S_ISREG(st.st_mode) else None
+            except OSError:
+                size = None
+    except OSError as e:
+        raise ProbeError(f"cannot read the {what} file {path}: {e.strerror or e}")
+    if not data:
+        raise UsageError(f"the {what} file {path} is empty")
+    if len(data) > room:
+        shown = f"{size} bytes" if size and size > room else f"more than {room} bytes"
+        raise UsageError(f"the {what} file {path} is {shown}; one wire message carries at most "
+                         f"{room} bytes of it (sent as hex), nothing was sent")
+    return data
+
+
+def _esp_content(args) -> None:
+    """`esp write-flash` and `esp burn-key`: the content as hex, or read from --data-file, one of
+    the two. A file's bytes become the hex the command already sends, so every check after this
+    (the key block, the hex, the target's verdict) is the same for both forms."""
+    if args.esp_cmd == "write-flash":
+        if args.data is not None and args.data_file is not None:
+            raise UsageError("write-flash takes the image as hex (DATA) or --data-file FILE, "
+                             "not both")
+        if args.data is None and args.data_file is None:
+            raise UsageError("write-flash needs the image: as hex (DATA) or --data-file FILE")
+        if args.data_file is not None:
+            room = _esp_data_room("esp.write_flash", region=str(args.region),
+                                  encrypt=bool(args.encrypt))
+            args.data = _read_data_file(args.data_file, "image", room).hex()
+    elif args.data_file is not None:            # burn-key: argparse already made them exclusive
+        room = _esp_data_room("esp.burn_key", block=str(args.block), purpose=str(args.purpose))
+        args.data = _read_data_file(args.data_file, "key", room).hex()
+
+
 def _prevalidate(args) -> None:
     """Every check that needs no target, so a usage error never opens a connection."""
     if args._baud_flag and args.baud <= 0:
@@ -1954,6 +2085,10 @@ def _prevalidate(args) -> None:
             re.compile(args.expect)
         except re.error as e:
             raise UsageError(f"invalid --expect regex: {e}")
+    if args.verb == "esp" and args.esp_cmd in ("write-flash", "burn-key"):
+        _esp_content(args)
+    # Last: a command refused above says only why, with no warning on top.
+    _warn_bare_decimals(args, sub)
 
 
 def _remote_tcp_target(backend) -> bool:
